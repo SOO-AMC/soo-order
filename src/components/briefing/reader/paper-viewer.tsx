@@ -101,7 +101,7 @@ export function PaperViewer({ issue, initialIndex }: { issue: ReaderIssue; initi
   return (
     <>
       <PageHeader
-        title="논문 브리핑"
+        title="공부합시다"
         description={<span className="tabular-nums">{dateLabel}</span>}
         leading={
           <Button variant="ghost" size="icon" onClick={handleBack} aria-label="뒤로">

@@ -42,7 +42,7 @@ function Group({ title, children }: { title: string; children: React.ReactNode }
 export function BriefingSettings({ data }: { data: BriefingSettingsData | null }) {
   return (
     <>
-      <PageHeader title="논문 브리핑 설정" leading={<BackButton fallbackHref="/briefing/admin" />} />
+      <PageHeader title="공부합시다 설정" leading={<BackButton fallbackHref="/briefing/admin" />} />
       <div className="mx-auto max-w-md space-y-5 p-4 md:max-w-2xl lg:max-w-4xl lg:px-6">
         {!data ? (
           <div className="rounded-xl bg-card ring-1 ring-border">
@@ -67,7 +67,7 @@ export function BriefingSettings({ data }: { data: BriefingSettingsData | null }
             </section>
 
             <Group title="운영 규칙 (고정)">
-              <Row label="발행 시각" value={`매일 ${publishTime} · 한국시간(Asia/Seoul)`} hint="주말 포함. 예약한 브리핑은 이 시각부터 직원에게 보여요." />
+              <Row label="발행 시각" value={`매일 ${publishTime} · 한국시간(Asia/Seoul)`} hint="주말 포함. 예약한 논문은 이 시각부터 직원에게 보여요." />
               {!data.planReady && (
                 <Row label="하루 논문 수" value={`${MIN_PAPERS}~${MAX_PAPERS}건 (논문 1건 = 카드 1장)`} hint="수가 맞지 않거나 검수가 덜 됐으면 발행하지 않고 관리자에게 알려요. supabase/migrate-briefing-planner.sql 을 실행하면 건수를 바꿀 수 있어요." />
               )}
@@ -116,7 +116,7 @@ export function BriefingSettings({ data }: { data: BriefingSettingsData | null }
               <h2 className="mb-2 px-1 text-[13px] font-semibold text-subtle-foreground">최근 알림 기록</h2>
               {data.logs.length === 0 ? (
                 <div className="rounded-xl bg-card ring-1 ring-border">
-                  <EmptyState title="아직 기록이 없어요" description="브리핑을 발행하면 채널마다 하루 1줄씩 남아요." />
+                  <EmptyState title="아직 기록이 없어요" description="논문을 발행하면 채널마다 하루 1줄씩 남아요." />
                 </div>
               ) : (
                 <ul className="divide-y divide-border overflow-hidden rounded-xl bg-card ring-1 ring-border">

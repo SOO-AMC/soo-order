@@ -124,7 +124,7 @@ export function BriefingPlanner() {
       setDate(null);
       await reload();
       if (failed > 0) setError(`카드 ${failed}장을 만들지 못했어요. 아래 "카드 만들기"를 다시 눌러 주세요.`);
-      else setNotice(`${formatIssueDate(issueDate)} 브리핑에 논문 ${ids.length}건을 올리고 카드를 만들었어요. 검수하면 08:30 발행이 예약돼요.`);
+      else setNotice(`${formatIssueDate(issueDate)} 논문 ${ids.length}건을 올리고 카드를 만들었어요. 검수하면 08:30 발행이 예약돼요.`);
       // 방금 올린 논문부터 바로 검수
       if (failed < ids.length) setReview(ids[0]);
     });
@@ -169,7 +169,7 @@ export function BriefingPlanner() {
         return;
       }
       await reload();
-      setNotice(`${formatIssueDate(day.date)} 브리핑을 발행했어요. 직원에게 바로 보여요.`);
+      setNotice(`${formatIssueDate(day.date)} 논문을 발행했어요. 직원에게 바로 보여요.`);
     });
 
   if (loadError && !data) {
@@ -231,7 +231,7 @@ export function BriefingPlanner() {
       {/* 준비 상태 한 줄 */}
       <div className={cn("flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl px-4 py-3 text-sm", low ? "bg-status-ask-bg text-status-ask" : "bg-status-done-bg text-status-done")}>
         {low ? <CircleAlert className="size-[18px] shrink-0" /> : <CheckCircle2 className="size-[18px] shrink-0" />}
-        <b className="font-bold">{data.stock === 0 ? "예약된 브리핑이 없어요" : `앞으로 ${data.stock}일치가 예약됐어요`}</b>
+        <b className="font-bold">{data.stock === 0 ? "예약된 논문이 없어요" : `앞으로 ${data.stock}일치가 예약됐어요`}</b>
         <span className="text-[13px] font-medium opacity-90">
           {nextScheduled ? `다음 발행 ${formatIssueDate(nextScheduled.date)} 08:30 · ${nextScheduled.papers.length}건` : "논문을 찾으면 08:30 발행이 예약돼요"}
         </span>
@@ -265,7 +265,7 @@ export function BriefingPlanner() {
         </button>
         {manualOpen && (
         <>
-        <p className="mt-1 text-[13px] text-muted-foreground">논문 칸마다 요약을 하나씩 붙여넣으세요. 여기 올린 논문들이 그날의 브리핑이 돼요. 칸을 늘리면 그날 나가는 건수가 늘어나요.</p>
+        <p className="mt-1 text-[13px] text-muted-foreground">논문 칸마다 요약을 하나씩 붙여넣으세요. 여기 올린 논문들이 그날 나가요. 칸을 늘리면 그날 나가는 건수가 늘어나요.</p>
 
         <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
           <label htmlFor="planner-date" className="text-[13px] font-semibold text-subtle-foreground">
@@ -349,7 +349,7 @@ export function BriefingPlanner() {
             {busy === "upload" ? (progress ? `카드 만드는 중 ${progress.done + 1} / ${progress.total}` : "올리는 중…") : paperCount > 0 ? `논문 ${paperCount}건 올리고 카드 만들기` : "올리고 카드 만들기"}
           </Button>
           <span className="text-[13px] tabular-nums text-muted-foreground">
-            {paperCount === 0 ? "붙여넣은 칸만 올라가요. 빈 칸은 무시해요." : `${shortDate(uploadDate)} 브리핑 · 논문 ${paperCount}건${slots.some((t) => !t.trim()) ? " (빈 칸 제외)" : ""}`}
+            {paperCount === 0 ? "붙여넣은 칸만 올라가요. 빈 칸은 무시해요." : `${shortDate(uploadDate)} · 논문 ${paperCount}건${slots.some((t) => !t.trim()) ? " (빈 칸 제외)" : ""}`}
           </span>
         </div>
         </>
@@ -590,7 +590,7 @@ export function BriefingPlanner() {
           <DialogHeader>
             <DialogTitle>지금 발행할까요?</DialogTitle>
             <DialogDescription>
-              {confirmPublish ? `${formatIssueDate(confirmPublish.date)} 브리핑 논문 ${confirmPublish.papers.length}건이 직원에게 바로 보여요.` : ""}
+              {confirmPublish ? `${formatIssueDate(confirmPublish.date)} 논문 ${confirmPublish.papers.length}건이 직원에게 바로 보여요.` : ""}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -611,7 +611,7 @@ function Shell({ children }: { children: React.ReactNode }) {
   return (
     <>
       <PageHeader
-        title="논문 브리핑 관리"
+        title="공부합시다 관리"
         description={<span className="hidden sm:inline">매일 08:30 · 올린 날짜에 발행</span>}
         leading={
           <div className="lg:hidden">

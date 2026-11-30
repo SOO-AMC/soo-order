@@ -35,7 +35,7 @@ const clipTitle = (t: string, max = 60) => (t.length > max ? `${t.slice(0, max -
 export function buildInternalNotification(issueDate: string, papers: NotifyPaper[]) {
   return {
     type: "briefing_published",
-    title: "오늘의 논문 브리핑이 올라왔어요",
+    title: "공부합시다 · 오늘의 논문이 올라왔어요",
     body: [`${formatIssueDate(issueDate)} · 논문 ${papers.length}건`, ...papers.map((p) => `· ${clipTitle(p.headline)}`)].join("\n"),
     link: "/briefing",
   };
@@ -45,7 +45,7 @@ export function buildInternalNotification(issueDate: string, papers: NotifyPaper
 export function buildStockLowWarning(daysLeft: number) {
   return {
     type: "briefing_warning",
-    title: daysLeft <= 0 ? "내일 나갈 논문 브리핑이 없어요" : `논문 브리핑이 ${daysLeft}일치만 남았어요`,
+    title: daysLeft <= 0 ? "공부합시다 · 내일 나갈 논문이 없어요" : `공부합시다 · 논문이 ${daysLeft}일치만 남았어요`,
     body: "대기함에 논문을 올리고 검수하면 다음 날짜부터 자동으로 채워져요.",
     link: "/briefing/admin",
   };
@@ -55,7 +55,7 @@ export function buildStockLowWarning(daysLeft: number) {
 export function buildMissedWarning(issueDate: string, reasons: string[]) {
   return {
     type: "briefing_warning",
-    title: "오늘 논문 브리핑이 발행되지 않았어요",
+    title: "공부합시다 · 오늘 논문이 발행되지 않았어요",
     body: [`${formatIssueDate(issueDate)} 08:30 발행분`, ...(reasons.length > 0 ? reasons : ["발행 예약된 논문이 없어요."])].join("\n"),
     link: `/briefing/admin/${issueDate}`,
   };
@@ -83,7 +83,7 @@ export function buildNaverWorksMessage(issueDate: string, papers: NotifyPaper[],
   // 누르면 로그인돼 있으면 바로, 아니면 네이버웍스 확인을 거쳐 오늘 브리핑으로
   const link = notificationLink("/briefing", baseUrl);
   const lines = [
-    `[오늘의 수의학 논문 브리핑] ${formatIssueDate(issueDate)}`,
+    `[공부합시다] ${formatIssueDate(issueDate)}`,
     `오늘 논문 ${papers.length}건이 올라왔어요.`,
     "",
     ...papers.map((p, i) => `${i + 1}. ${clipTitle(p.headline, 80)}`),

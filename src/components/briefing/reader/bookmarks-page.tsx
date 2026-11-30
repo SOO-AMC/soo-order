@@ -18,7 +18,7 @@ export function BookmarksPage({ papers }: { papers: ReaderPaper[] }) {
             description="논문을 읽다가 오른쪽 위 책갈피를 누르면 여기에 모여요."
             action={
               <Button asChild variant="outline" size="sm">
-                <Link href="/briefing">오늘의 브리핑 보기</Link>
+                <Link href="/briefing">오늘의 논문 보기</Link>
               </Button>
             }
           />

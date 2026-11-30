@@ -14,7 +14,7 @@ export async function generateMetadata({ params }: { params: Promise<{ date: str
   const { date } = await params;
   const issue = await fetchPublicIssue(date).catch(() => null);
   if (!issue) return {};
-  // 미리보기 예: "11.26 수의학 논문 브리핑" / "내과·외과·영상·응급 논문 4편"
+  // 미리보기 예: "11.26 공부합시다" / "내과·외과·영상·응급 논문 4편"
   return publicMetadata(issueTitle(issue.date), issueDescription(issue.papers), { absoluteTitle: true });
 }
 
@@ -28,7 +28,7 @@ export default async function PublicBriefingDayPage({ params }: { params: Promis
   return (
     <div>
       <Link href="/b" className="inline-flex items-center gap-1 text-[14px] font-semibold text-[var(--bf-slate-500)] hover:text-[var(--bf-ink)]">
-        <ChevronLeft className="size-4" aria-hidden="true" /> 지난 브리핑
+        <ChevronLeft className="size-4" aria-hidden="true" /> 지난 논문
       </Link>
       <h1 className="mt-2 text-[22px] font-extrabold tabular-nums tracking-tight">{label}</h1>
       <p className="mt-1 text-[14px] text-[var(--bf-slate-500)]">논문 {total}건</p>

@@ -63,7 +63,7 @@ type Data = { today: string; issue: ReaderIssue | null; past: boolean; failed: b
  * - 기본 15초마다 다음 논문(직접 입력), 마지막 뒤에는 첫 논문으로 끝없이 반복.
  * - 전체화면은 사람이 "시작"을 눌렀을 때만 켠다.
  * - 오늘 발행분이 없으면 없다고 보여 준다. 어제 논문을 오늘 것처럼 틀지 않는다(밤새 켜 둬도 날짜가 바뀌면 대기 화면으로).
- * - 대신 지난 브리핑을 사람이 골라서 틀 수 있다. 그때는 "지난 논문 브리핑"과 그 날짜를 화면에 분명히 표시한다.
+ * - 대신 지난 브리핑을 사람이 골라서 틀 수 있다. 그때는 "공부합시다 · 지난 논문"과 그 날짜를 화면에 분명히 표시한다.
  * - 주문·관리 메뉴가 없는 단독 화면이다.
  */
 export function RoundingScreen({
@@ -272,12 +272,12 @@ export function RoundingScreen({
             <PaperCard
               card={paper.card}
               variant="rounding"
-              rounding={{ dateLabel, index, total, elapsed: progressOf(loop, intervalSec * 1000), paused, title: isPastPlay ? "지난 논문 브리핑" : undefined }}
+              rounding={{ dateLabel, index, total, elapsed: progressOf(loop, intervalSec * 1000), paused, title: isPastPlay ? "공부합시다 · 지난 논문" : undefined }}
               roundingQr={paper.card.detail ? <QrCode base={publicBase} path={`/b/paper/${paper.id}`} label="이 논문 해설 페이지 QR 코드" /> : undefined}
             />
           {/* 화면 낭독기용: 논문이 바뀔 때만 알린다 */}
           <p className="sr-only" aria-live="polite">
-            {`${isPastPlay ? `${dateLabel} 지난 브리핑, ` : ""}논문 ${total}건 중 ${index + 1}번째. ${paper.headline}`}
+            {`${isPastPlay ? `${dateLabel} 지난 논문, ` : ""}논문 ${total}건 중 ${index + 1}번째. ${paper.headline}`}
           </p>
 
           {/* 조작 버튼: 바닥 띠(12:00 ROUNDING) 바로 위 — 바닥 글자를 가리지 않는다 */}
@@ -317,7 +317,7 @@ export function RoundingScreen({
           <Image src="/sooorder-brand/logo-horizontal-on-dark.webp" alt="수오더" width={1231} height={440} className="h-9 w-auto" priority />
           <p className="mt-8 text-sm font-medium tabular-nums text-white/65">{formatIssueDate(data.today)}</p>
           <h1 className="mt-2 text-[34px] font-extrabold leading-[1.2] tracking-tight sm:text-[52px]">
-            오늘의 수의학 <span className="text-[var(--bf-gold-300)]">논문 브리핑</span>
+            오늘도 <span className="text-[var(--bf-gold-300)]">공부합시다</span>
           </h1>
 
           {todayTotal > 0 ? (
@@ -354,7 +354,7 @@ export function RoundingScreen({
                     aria-expanded={pastOpen}
                     className="mx-auto flex h-12 items-center gap-2 rounded-2xl bg-white/10 px-5 text-base font-semibold text-white ring-1 ring-white/25 transition-colors hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
                   >
-                    <History className="size-5" aria-hidden="true" /> 지난 브리핑 틀기
+                    <History className="size-5" aria-hidden="true" /> 지난 논문 틀기
                     <span className="rounded-md bg-white/15 px-1.5 py-0.5 text-sm tabular-nums">{pastList.length}</span>
                     <ChevronDown className={cn("size-5 transition-transform", pastOpen && "rotate-180")} aria-hidden="true" />
                   </button>
@@ -377,13 +377,13 @@ export function RoundingScreen({
           ) : (
             <>
               <p className="mt-6 text-2xl font-bold text-white sm:text-[30px]">
-                {data.failed ? "브리핑을 불러오지 못했어요" : "오늘의 논문이 아직 발행되지 않았어요"}
+                {data.failed ? "논문을 불러오지 못했어요" : "오늘의 논문이 아직 발행되지 않았어요"}
               </p>
               <p className="mt-3 max-w-xl text-base text-white/65">
                 {data.failed
                   ? "잠시 뒤 자동으로 다시 확인해요."
                   : data.past
-                    ? "오늘은 올라온 브리핑이 없어요. 발행되면 이 화면에 자동으로 나타나요."
+                    ? "오늘은 올라온 논문이 없어요. 발행되면 이 화면에 자동으로 나타나요."
                     : `매일 ${publishTime}에 발행돼요. 발행되면 이 화면에 자동으로 나타나요.`}
               </p>
               <p className="mt-2 text-[13px] text-white/45">지난 논문을 오늘 것처럼 틀지 않아요 · 1분마다 다시 확인 중</p>
@@ -391,7 +391,7 @@ export function RoundingScreen({
               {pastList.length > 0 && (
                 <div className="mt-8 w-full max-w-2xl">
                   <p className="flex items-center justify-center gap-2 text-lg font-bold text-white">
-                    <History className="size-5" aria-hidden="true" /> 대신 지난 브리핑 틀기
+                    <History className="size-5" aria-hidden="true" /> 대신 지난 논문 틀기
                   </p>
                   <p className="mt-1 text-sm text-white/55">고른 날짜가 화면 위에 함께 표시돼요. 한 장에 {intervalSec}초씩 넘어가요.</p>
                   <PastBriefingList issues={pastList} onPick={start} />
@@ -413,7 +413,7 @@ export function RoundingScreen({
                 </button>
               ) : (
                 <Link href="/briefing" className="inline-flex h-10 items-center gap-1.5 rounded-xl px-3 text-sm font-medium text-white/60 hover:bg-white/10 hover:text-white">
-                  <ChevronLeft className="size-4" /> 논문 브리핑으로 돌아가기
+                  <ChevronLeft className="size-4" /> 공부합시다로 돌아가기
                 </Link>
               )}
             </div>
@@ -535,7 +535,7 @@ function PastBriefingList({ issues, onPick }: { issues: ReaderIssue[]; onPick: (
 function NoPastHint() {
   return (
     <p className="mt-8 flex items-center justify-center gap-1.5 text-[13px] text-white/40">
-      <History className="size-4" aria-hidden="true" /> 지난 브리핑: 오늘 이전에 발행된 날이 생기면 여기서 골라 틀 수 있어요
+      <History className="size-4" aria-hidden="true" /> 지난 논문: 오늘 이전에 발행된 날이 생기면 여기서 골라 틀 수 있어요
     </p>
   );
 }

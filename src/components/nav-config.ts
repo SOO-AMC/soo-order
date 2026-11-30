@@ -36,7 +36,7 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     items: [
       { href: "/dashboard", label: "내 주문 현황", icon: BarChart3 },
-      { href: "/briefing", label: "논문 브리핑", icon: Newspaper },
+      { href: "/briefing", label: "공부합시다", icon: Newspaper },
     ],
   },
   {
@@ -62,7 +62,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { href: "/vendor-ledger", label: "거래처원장", icon: BookText },
       { href: "/price-analysis", label: "단가 분석", icon: TrendingUp },
       { href: "/items", label: "약품 한눈에 보기", icon: PackageSearch },
-      { href: "/briefing/admin", label: "논문 브리핑 관리", icon: NotebookPen },
+      { href: "/briefing/admin", label: "공부합시다 관리", icon: NotebookPen },
       { href: "/members", label: "직원 관리", icon: Users },
       { href: "/logs", label: "활동 로그", icon: History },
       { href: "/settings", label: "앱 설정", icon: Settings },

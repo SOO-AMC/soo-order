@@ -57,7 +57,7 @@ export async function sendTestNotificationToMe(): Promise<SendResult> {
   const p = await prepare(admin);
   if (!p.ok) return p;
   const body = buttonMessage(
-    "[알림 시험] 네이버웍스 연동이 잘 되는지 확인하는 메시지예요.\n아래 버튼을 누르면 수오더 논문 브리핑으로 가요.",
+    "[알림 시험] 네이버웍스 연동이 잘 되는지 확인하는 메시지예요.\n아래 버튼을 누르면 수오더 공부합시다로 가요.",
     { label: "오늘 논문 보기", url: notificationLink("/briefing", p.base) },
   );
   const res = await deliver(p, body, "시험 메시지");
@@ -74,15 +74,15 @@ export async function sendTodayBriefingToMe(): Promise<SendResult> {
   const today = kstDate();
   const { data: issue } = await admin.supabase.from("briefing_issues").select("id, issue_date, status, scheduled_at").eq("issue_date", today).maybeSingle();
   if (!issue || !isIssueVisible(issue as Pick<BriefingIssue, "status" | "scheduled_at">)) {
-    return { ok: false, error: `${formatIssueDate(today)} 브리핑이 아직 발행되지 않았어요. 발행한 뒤에 눌러 주세요.` };
+    return { ok: false, error: `${formatIssueDate(today)} 논문이 아직 발행되지 않았어요. 발행한 뒤에 눌러 주세요.` };
   }
   const { data: rows } = await admin.supabase.from("briefing_papers").select("id, headline, review_status").eq("issue_id", issue.id).eq("review_status", "reviewed").order("display_order");
   const papers = ((rows as { id: string; headline: string | null }[] | null) ?? []).map((r) => ({ id: r.id, headline: r.headline ?? "(제목 없음)" }));
-  if (papers.length === 0) return { ok: false, error: "오늘 브리핑에 보낼 논문이 없어요." };
+  if (papers.length === 0) return { ok: false, error: "오늘 보낼 논문이 없어요." };
 
   const p = await prepare(admin);
   if (!p.ok) return p;
-  const res = await deliver(p, briefingChannelBody(buildNaverWorksMessage(today, papers, p.base)), "오늘 브리핑 미리 받기");
-  if (res.ok) void logActivity({ userId: admin.userId, userName: admin.userName, category: "briefing", action: "naverworks_briefing_preview", description: `${today} 브리핑 네이버웍스 메시지를 나에게만 보냄 (논문 ${papers.length}건)` });
+  const res = await deliver(p, briefingChannelBody(buildNaverWorksMessage(today, papers, p.base)), "오늘 논문 미리 받기");
+  if (res.ok) void logActivity({ userId: admin.userId, userName: admin.userName, category: "briefing", action: "naverworks_briefing_preview", description: `${today} 공부합시다 네이버웍스 메시지를 나에게만 보냄 (논문 ${papers.length}건)` });
   return res;
 }

@@ -73,7 +73,7 @@ export async function scheduleIssue(issueId: string): Promise<PublishActionResul
     .select(ISSUE_COLS)
     .maybeSingle();
   if (error || !data) return { ok: false, error: "예약하지 못했어요. 잠시 뒤 다시 눌러 주세요." };
-  void logActivity({ userId, userName, category: "briefing", action: "schedule_issue", description: `${issue.issue_date} 브리핑 08:30 발행 예약 (논문 ${check.paperCount}건)` });
+  void logActivity({ userId, userName, category: "briefing", action: "schedule_issue", description: `${issue.issue_date} 공부합시다 08:30 발행 예약 (논문 ${check.paperCount}건)` });
   touch(issue.issue_date);
   return { ok: true, data: data as BriefingIssue };
 }
@@ -85,7 +85,7 @@ export async function cancelSchedule(issueId: string): Promise<PublishActionResu
   if (error) return { ok: false, error: "예약을 취소하지 못했어요." };
   if (!data) return { ok: false, error: "예약 상태가 아니에요. 화면을 새로 고쳐 주세요." };
   const issue = data as BriefingIssue;
-  void logActivity({ userId, userName, category: "briefing", action: "cancel_schedule", description: `${issue.issue_date} 브리핑 발행 예약 취소` });
+  void logActivity({ userId, userName, category: "briefing", action: "cancel_schedule", description: `${issue.issue_date} 공부합시다 발행 예약 취소` });
   touch(issue.issue_date);
   return { ok: true, data: issue };
 }
@@ -108,7 +108,7 @@ export async function publishIssueNow(issueId: string): Promise<PublishActionRes
 
   const issue = (await loadIssue(supabase, issueId)) ?? before;
   if (outcome.newlyPublished) {
-    void logActivity({ userId, userName, category: "briefing", action: "publish_issue", description: `${issue.issue_date} 브리핑 발행 (논문 ${outcome.paperCount}건)` });
+    void logActivity({ userId, userName, category: "briefing", action: "publish_issue", description: `${issue.issue_date} 공부합시다 발행 (논문 ${outcome.paperCount}건)` });
   }
   touch(issue.issue_date);
   return { ok: true, data: { issue, newlyPublished: outcome.newlyPublished, deliveries: outcome.deliveries } };
@@ -130,7 +130,7 @@ export async function unpublishIssue(issueId: string): Promise<PublishActionResu
   if (error) return { ok: false, error: "발행을 취소하지 못했어요." };
   if (!data) return { ok: false, error: "발행 상태가 아니에요. 화면을 새로 고쳐 주세요." };
   const issue = data as BriefingIssue;
-  void logActivity({ userId, userName, category: "briefing", action: "unpublish_issue", description: `${issue.issue_date} 브리핑 발행 취소` });
+  void logActivity({ userId, userName, category: "briefing", action: "unpublish_issue", description: `${issue.issue_date} 공부합시다 발행 취소` });
   // 논문은 그 날짜에 그대로 남는다. 08:30 전이면 다시 자동 예약되고, 지났으면 "지금 발행"을 눌러야 나간다
   await syncPlan(supabase);
   touch(issue.issue_date);

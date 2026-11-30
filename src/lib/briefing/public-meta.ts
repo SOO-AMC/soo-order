@@ -6,7 +6,7 @@ import { CATEGORY_LABEL, type CategoryKey } from "./schema";
  * 이게 없으면 앱 전체 기본값("수오더 / 의약품 주문 및 검수 관리")이 미리보기에 나온다.
  * openGraph 는 위 레이아웃 값과 합쳐지지 않고 통째로 바뀌므로 그림까지 매번 넣는다.
  */
-export const PUBLIC_SITE_TITLE = "수의학 논문 브리핑";
+export const PUBLIC_SITE_TITLE = "공부합시다";
 export const PUBLIC_SITE_DESCRIPTION = "최신 수의학 논문을 한국어 카드로 요약해 매일 08:30에 올려요.";
 
 export function publicMetadata(title: string, description: string, opts: { absoluteTitle?: boolean } = {}): Metadata {
@@ -44,7 +44,7 @@ const SHARE_LABEL: Partial<Record<CategoryKey, string>> = { emergency: "응급" 
 /**
  * 단체방에 붙여넣을 브리핑 메시지 (Aside 루틴이 /b/날짜/message 에서 그대로 복사한다 — 사람이·AI 가 다시 쓰지 않게 모양을 여기서 정한다).
  *
- *   📚 수의학 논문 브리핑 · 11월 26일(목)
+ *   📚 공부합시다 · 11월 26일(목)
  *
  *   🩺 내과
  *   카드 제목
@@ -61,10 +61,10 @@ export function buildShareMessage(date: string, papers: { headline: string; cate
     const icon = (key && SHARE_ICON[key]) || "📄";
     return `${icon} ${label}${p.priority ? " · ⭐ 꼭 확인" : ""}\n${p.headline}`;
   });
-  return [`📚 수의학 논문 브리핑 · ${m}월 ${d}일(${wd})`, ...blocks, `👉 카드·해설 보기 (로그인 없이 열려요)\n${baseUrl.replace(/\/+$/, "")}/b/${date}`].join("\n\n");
+  return [`📚 ${PUBLIC_SITE_TITLE} · ${m}월 ${d}일(${wd})`, ...blocks, `👉 카드·해설 보기 (로그인 없이 열려요)\n${baseUrl.replace(/\/+$/, "")}/b/${date}`].join("\n\n");
 }
 
-/** 그날 묶음 미리보기 제목: "11.26 수의학 논문 브리핑" (네이버웍스 미리보기 카드가 좁아 짧게) */
+/** 그날 묶음 미리보기 제목: "11.26 공부합시다" (네이버웍스 미리보기 카드가 좁아 짧게) */
 export function issueTitle(date: string): string {
   const [, m, d] = date.split("-");
   return `${m}.${d} ${PUBLIC_SITE_TITLE}`;

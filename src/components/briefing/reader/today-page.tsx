@@ -15,7 +15,7 @@ const publishTime = `${String(PUBLISH_HOUR).padStart(2, "0")}:${String(PUBLISH_M
 export function BriefingHeader({ isAdmin }: { isAdmin: boolean }) {
   return (
     <PageHeader
-      title="논문 브리핑"
+      title="공부합시다"
       description={<span className="hidden sm:inline">매일 {publishTime} · 오늘의 수의학 논문</span>}
       leading={
         <div className="lg:hidden">
@@ -74,14 +74,14 @@ export function TodayPage({
             <CalendarDays className="size-4" aria-hidden="true" /> {formatIssueDate(today)}
           </p>
           <h2 className="relative mt-2 text-[26px] font-extrabold leading-[1.25] tracking-tight lg:text-[40px]">
-            오늘의 수의학 <span className="text-[var(--bf-gold-300)]">논문 브리핑</span>
+            오늘도 <span className="text-[var(--bf-gold-300)]">공부합시다</span>
           </h2>
           <p className="relative mt-2 text-[15px] text-white/80 lg:text-[17px]">
             {total > 0
               ? `오늘 주목할 연구 ${total}건을 정리했어요.${unread > 0 && unread < total ? ` 안 읽은 글 ${unread}건.` : ""}`
               : past
-                ? "오늘은 올라온 브리핑이 없어요."
-                : `오늘 브리핑은 ${publishTime}에 올라와요.`}
+                ? "오늘은 올라온 논문이 없어요."
+                : `오늘 논문은 ${publishTime}에 올라와요.`}
           </p>
           {categories.length > 0 && (
             <p className="relative mt-4 flex flex-wrap items-center gap-1.5 text-[13px]">
@@ -110,10 +110,10 @@ export function TodayPage({
             </span>
             <p className="mt-3 text-[15px] font-semibold">{past ? "오늘 발행된 논문이 없어요" : "아직 발행 전이에요"}</p>
             <p className="mx-auto mt-1 max-w-sm text-[13px] text-muted-foreground">
-              {past ? "지난 브리핑에서 이전 논문을 볼 수 있어요." : `매일 ${publishTime}에 새 논문이 올라와요. 그동안 지난 브리핑을 볼 수 있어요.`}
+              {past ? "지난 논문 탭에서 이전 논문을 볼 수 있어요." : `매일 ${publishTime}에 새 논문이 올라와요. 그동안 지난 논문을 볼 수 있어요.`}
             </p>
             <Button asChild variant="outline" size="sm" className="mt-4">
-              <Link href="/briefing/archive">지난 브리핑 보기</Link>
+              <Link href="/briefing/archive">지난 논문 보기</Link>
             </Button>
           </div>
         ) : (

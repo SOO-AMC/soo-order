@@ -335,7 +335,7 @@ export function IssueWorkspace({
   return (
     <>
       <PageHeader
-        title="논문 브리핑 관리"
+        title="공부합시다 관리"
         description={isQueue ? "날짜 미정 논문" : `${dateLabel} 발행분 · ${ISSUE_STATUS_LABEL[status]}`}
         leading={<BackButton fallbackHref="/briefing/admin" />}
         action={

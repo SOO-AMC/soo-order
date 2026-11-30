@@ -5,7 +5,7 @@ import { formatIssueDate } from "@/lib/briefing/kst";
 import { CATEGORY_KEYS, CATEGORY_LABEL, type CategoryKey } from "@/lib/briefing/schema";
 
 export const dynamic = "force-dynamic";
-export const metadata = { title: "지난 브리핑" };
+export const metadata = { title: "지난 논문" };
 
 const catLabel = (c: string | null) => ((CATEGORY_KEYS as readonly string[]).includes(c ?? "") ? CATEGORY_LABEL[c as CategoryKey].ko : null);
 
@@ -14,10 +14,10 @@ export default async function PublicBriefingListPage() {
   const days = await fetchPublicArchive();
   return (
     <div>
-      <h1 className="text-[22px] font-extrabold tracking-tight">수의학 논문 브리핑</h1>
+      <h1 className="text-[22px] font-extrabold tracking-tight">공부합시다</h1>
       <p className="mt-1 text-[14px] text-[var(--bf-slate-500)]">매일 08:30 · 내과·외과·영상·응급 분야의 최신 논문을 PubMed에서 골라 한국어로 정리합니다.</p>
       {days.length === 0 ? (
-        <p className="mt-10 rounded-2xl bg-white px-5 py-10 text-center text-[15px] text-[var(--bf-slate-500)] ring-1 ring-[var(--bf-line)]">아직 발행된 브리핑이 없어요.</p>
+        <p className="mt-10 rounded-2xl bg-white px-5 py-10 text-center text-[15px] text-[var(--bf-slate-500)] ring-1 ring-[var(--bf-line)]">아직 올라온 논문이 없어요.</p>
       ) : (
         <div className="mt-5 grid gap-4">
           {days.map((d) => (

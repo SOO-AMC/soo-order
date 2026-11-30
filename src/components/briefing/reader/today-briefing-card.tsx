@@ -34,7 +34,7 @@ export function TodayBriefingCard() {
       </span>
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--bf-gold-300)]">
-          오늘의 논문 브리핑
+          공부합시다 · 오늘의 논문
           {summary.unread > 0 && <span className="rounded-md bg-white/15 px-1.5 py-0.5 text-xs font-bold text-white">새 글 {summary.unread}</span>}
         </span>
         <b className="mt-0.5 block truncate text-[15px] font-semibold">

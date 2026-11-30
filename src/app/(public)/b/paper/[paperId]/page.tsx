@@ -31,7 +31,7 @@ export default async function PublicPaperPage({ params }: { params: Promise<{ pa
   return (
     <div>
       <Link href={`/b/${date}`} className="inline-flex items-center gap-1 text-[14px] font-semibold text-[var(--bf-slate-500)] hover:text-[var(--bf-ink)]">
-        <ChevronLeft className="size-4" aria-hidden="true" /> {label} 브리핑
+        <ChevronLeft className="size-4" aria-hidden="true" /> {label} 논문
       </Link>
       <div className="mt-3">
         <PaperCard card={paper.card} variant="mobile" dateLabel={label} progress={progressLabel(index, total)} className="lg:hidden" />

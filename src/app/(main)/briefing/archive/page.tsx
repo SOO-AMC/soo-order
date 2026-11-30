@@ -6,7 +6,7 @@ import { ArchivePage } from "@/components/briefing/reader/archive-page";
 import { BriefingLoadError } from "@/components/briefing/reader/load-error";
 import { kstDate } from "@/lib/briefing/kst";
 
-export const metadata: Metadata = { title: "지난 브리핑" };
+export const metadata: Metadata = { title: "지난 논문" };
 export const dynamic = "force-dynamic";
 
 /** 지난 브리핑 · 검색 (전 직원) */

@@ -35,7 +35,7 @@ const ROLE_HINT: Record<Role, string> = {
   user: "주문·반품 신청, 내 현황, 혈액 대장",
   team_manager: "지금은 일반과 같아요 (팀 기능은 연차·근무표와 함께 빠짐)",
   admin: "모든 관리 기능(발주·검수·가격·직원)",
-  display: "세미나실 공용 PC용. 논문 브리핑 라운딩 화면만 열려요",
+  display: "세미나실 공용 PC용. 공부합시다 라운딩 화면만 열려요",
 };
 
 type ViewKey = "all" | Position | "none";

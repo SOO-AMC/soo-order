@@ -14,11 +14,11 @@ export function BriefingTabs() {
   const pathname = usePathname();
   const tabs = [
     { href: "/briefing", label: "오늘", active: pathname === "/briefing" },
-    { href: "/briefing/archive", label: "지난 브리핑", active: pathname.startsWith("/briefing/archive") },
+    { href: "/briefing/archive", label: "지난 논문", active: pathname.startsWith("/briefing/archive") },
     { href: "/briefing/bookmarks", label: "북마크", active: pathname.startsWith("/briefing/bookmarks") },
   ];
   return (
-    <nav aria-label="논문 브리핑" className="flex h-11 gap-5">
+    <nav aria-label="공부합시다" className="flex h-11 gap-5">
       {tabs.map((t) => (
         <Link
           key={t.href}

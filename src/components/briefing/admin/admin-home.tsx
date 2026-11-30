@@ -34,7 +34,7 @@ export function BriefingAdminHome({
   return (
     <>
       <PageHeader
-        title="논문 브리핑 관리"
+        title="공부합시다 관리"
         description={<span className="hidden sm:inline">매일 08:30 · 하루 {MIN_PAPERS}~{MAX_PAPERS}건</span>}
         leading={
           <div className="lg:hidden">
@@ -43,7 +43,7 @@ export function BriefingAdminHome({
         }
         action={
           <>
-            <Button asChild variant="outline" size="icon" className="size-9 rounded-lg" aria-label="논문 브리핑 설정">
+            <Button asChild variant="outline" size="icon" className="size-9 rounded-lg" aria-label="공부합시다 설정">
               <Link href="/briefing/admin/settings">
                 <Settings className="size-4" />
               </Link>

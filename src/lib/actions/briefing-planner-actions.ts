@@ -241,7 +241,7 @@ export async function uploadPapers(texts: string[], issueDate: string): Promise<
   // 검수 전 논문이 들어왔으니 그날의 예약은 풀린다
   await syncPlan(supabase);
   const papers = (data as BriefingPaper[]).sort((a, b) => a.display_order - b.display_order);
-  logActivity({ userId, userName, category: "briefing", action: "upload_papers", description: `${issueDate} 브리핑에 논문 ${papers.length}건 올림` });
+  logActivity({ userId, userName, category: "briefing", action: "upload_papers", description: `${issueDate} 공부합시다에 논문 ${papers.length}건 올림` });
   touch();
   revalidatePath(`/briefing/admin/${issueDate}`);
   return { ok: true, data: { papers, issueDate } };
@@ -325,7 +325,7 @@ export async function savePlanSettings(input: { perDay: number }): Promise<Plann
     .select("papers_per_day")
     .maybeSingle();
   if (error || !data) return { ok: false, error: "설정을 저장하지 못했어요." };
-  logActivity({ userId, userName, category: "briefing", action: "plan_settings", description: `논문 브리핑 기본 칸 수를 ${perDay}건으로 변경` });
+  logActivity({ userId, userName, category: "briefing", action: "plan_settings", description: `공부합시다 기본 칸 수를 ${perDay}건으로 변경` });
   touch();
   revalidatePath("/briefing/admin/settings");
   return { ok: true, data: { perDay } };

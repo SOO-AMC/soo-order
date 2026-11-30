@@ -90,8 +90,8 @@ export function ArchivePage({ initial, today }: { initial: ReaderIssue[]; today:
         <div className="rounded-2xl bg-card ring-1 ring-border">
           <EmptyState
             icon={Search}
-            title={filtered ? "찾는 논문이 없어요" : "아직 발행된 브리핑이 없어요"}
-            description={filtered ? "검색어를 줄이거나 필터를 지워 보세요." : "첫 브리핑이 발행되면 여기에 날짜별로 쌓여요."}
+            title={filtered ? "찾는 논문이 없어요" : "아직 올라온 논문이 없어요"}
+            description={filtered ? "검색어를 줄이거나 필터를 지워 보세요." : "첫 논문이 올라오면 여기에 날짜별로 쌓여요."}
           />
         </div>
       ) : (

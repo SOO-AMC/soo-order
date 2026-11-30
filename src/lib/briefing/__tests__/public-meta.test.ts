@@ -18,13 +18,13 @@ describe("publicAppUrl (라운딩 QR 주소)", () => {
 
 describe("공개 링크 미리보기", () => {
   it("og 제목·설명이 들어간다", () => {
-    const m = publicMetadata("2026.11.26 (목) 수의학 논문 브리핑 · 2건", "x".repeat(300), { absoluteTitle: true });
-    expect(m.title).toEqual({ absolute: "2026.11.26 (목) 수의학 논문 브리핑 · 2건" });
-    expect(m.openGraph?.title).toBe("2026.11.26 (목) 수의학 논문 브리핑 · 2건");
+    const m = publicMetadata("2026.11.26 (목) 공부합시다 · 2건", "x".repeat(300), { absoluteTitle: true });
+    expect(m.title).toEqual({ absolute: "2026.11.26 (목) 공부합시다 · 2건" });
+    expect(m.openGraph?.title).toBe("2026.11.26 (목) 공부합시다 · 2건");
     expect((m.description ?? "").length).toBeLessThanOrEqual(160);
   });
-  it("묶음 제목·설명은 짧게: 날짜 + 수의학 논문 브리핑 / 분야 + 편수", () => {
-    expect(issueTitle("2026-11-26")).toBe("11.26 수의학 논문 브리핑");
+  it("묶음 제목·설명은 짧게: 날짜 + 공부합시다 / 분야 + 편수", () => {
+    expect(issueTitle("2026-11-26")).toBe("11.26 공부합시다");
     expect(issueDescription([{ headline: "가", category: "internal" }, { headline: "나", category: "emergency" }, { headline: "다", category: null }])).toBe("내과·응급 논문 3편");
     expect(issueDescription([{ headline: "가", category: null }])).toBe("논문 1편");
   });
@@ -43,7 +43,7 @@ describe("단체방 메시지", () => {
     );
     expect(text).toBe(
       [
-        "📚 수의학 논문 브리핑 · 11월 26일(목)",
+        "📚 공부합시다 · 11월 26일(목)",
         "🩺 내과\n가 했습니다",
         "🚑 응급 · ⭐ 꼭 확인\n나 했습니다",
         "📄 논문\n다 했습니다",

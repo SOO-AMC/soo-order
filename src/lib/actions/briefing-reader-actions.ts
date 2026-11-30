@@ -93,7 +93,7 @@ async function loadIssue(supabase: Sb, userId: string, issue: Pick<BriefingIssue
 export async function fetchTodayBriefing(): Promise<{ today: string; issue: ReaderIssue | null }> {
   const { supabase, userId } = await requireUser();
   const today = kstDate();
-  const issue = must(await supabase.from("briefing_issues").select("id, issue_date, published_at, status").eq("issue_date", today).or(visibleFilter()).maybeSingle(), "오늘 브리핑");
+  const issue = must(await supabase.from("briefing_issues").select("id, issue_date, published_at, status").eq("issue_date", today).or(visibleFilter()).maybeSingle(), "오늘 논문");
   if (!issue) return { today, issue: null };
   // 예약 시각이 지난 예약분: 이미 보이지만 아직 "발행 완료"로 바뀌지 않았다 → 여기서 마무리(상태 전환 + 알림 1번).
   // 여러 사람이 동시에 열어도 한 번만 일어나고, 실패해도 읽기는 그대로 된다.
@@ -107,7 +107,7 @@ export async function fetchTodayBriefing(): Promise<{ today: string; issue: Read
 export async function fetchBriefingByDate(issueDate: string): Promise<ReaderIssue | null> {
   const { supabase, userId } = await requireUser();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(issueDate)) return null;
-  const issue = must(await supabase.from("briefing_issues").select("id, issue_date, published_at").eq("issue_date", issueDate).or(visibleFilter()).maybeSingle(), "브리핑");
+  const issue = must(await supabase.from("briefing_issues").select("id, issue_date, published_at").eq("issue_date", issueDate).or(visibleFilter()).maybeSingle(), "논문 묶음");
   if (!issue) return null;
   return loadIssue(supabase, userId, issue as BriefingIssue);
 }
@@ -122,7 +122,7 @@ export async function fetchRecentPastBriefings(limit = 7): Promise<ReaderIssue[]
   const n = Math.min(Math.max(Math.trunc(limit) || 7, 1), 14);
   const issues = must(
     await supabase.from("briefing_issues").select("id, issue_date, published_at").lt("issue_date", today).or(visibleFilter()).order("issue_date", { ascending: false }).limit(n),
-    "지난 브리핑"
+    "지난 논문"
   );
   const list = (issues as BriefingIssue[] | null) ?? [];
   if (list.length === 0) return [];
@@ -146,7 +146,7 @@ export async function fetchPaperForReading(paperId: string): Promise<{ issue: Re
   const { supabase, userId } = await requireUser();
   const row = must(await supabase.from("briefing_papers").select("id, issue_id, review_status").eq("id", paperId).maybeSingle(), "논문");
   if (!row || row.review_status !== "reviewed") return null;
-  const issue = must(await supabase.from("briefing_issues").select("id, issue_date, published_at").eq("id", row.issue_id).or(visibleFilter()).maybeSingle(), "브리핑");
+  const issue = must(await supabase.from("briefing_issues").select("id, issue_date, published_at").eq("id", row.issue_id).or(visibleFilter()).maybeSingle(), "논문 묶음");
   if (!issue) return null;
   const loaded = await loadIssue(supabase, userId, issue as BriefingIssue);
   const index = loaded.papers.findIndex((p) => p.id === paperId);
@@ -167,7 +167,7 @@ export async function searchBriefing(query: ArchiveQuery = {}): Promise<ReaderIs
   let iq = supabase.from("briefing_issues").select("id, issue_date, published_at").or(visibleFilter()).order("issue_date", { ascending: false }).limit(120);
   if (query.from && dateRe.test(query.from)) iq = iq.gte("issue_date", query.from);
   if (query.to && dateRe.test(query.to)) iq = iq.lte("issue_date", query.to);
-  const issues = must(await iq, "지난 브리핑");
+  const issues = must(await iq, "지난 논문");
   const list = (issues as BriefingIssue[] | null) ?? [];
   if (list.length === 0) return [];
   const dateOf = new Map(list.map((i) => [i.id, i.issue_date]));
@@ -201,7 +201,7 @@ export async function fetchBookmarkedPapers(): Promise<ReaderPaper[]> {
   const rows = must(await supabase.from("briefing_papers").select(PAPER_COLS).in("id", ids).eq("review_status", "reviewed"), "논문");
   const paperRows = (rows as PaperRow[] | null) ?? [];
   if (paperRows.length === 0) return [];
-  const issues = must(await supabase.from("briefing_issues").select("id, issue_date").in("id", [...new Set(paperRows.map((r) => r.issue_id))]).or(visibleFilter()), "브리핑");
+  const issues = must(await supabase.from("briefing_issues").select("id, issue_date").in("id", [...new Set(paperRows.map((r) => r.issue_id))]).or(visibleFilter()), "논문 묶음");
   const dateOf = new Map((issues ?? []).map((i) => [i.id as string, i.issue_date as string]));
   const visible = paperRows.filter((r) => dateOf.has(r.issue_id));
   const papers = await attachUserState(supabase, userId, visible, dateOf);
