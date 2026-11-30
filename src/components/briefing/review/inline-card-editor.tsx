@@ -1,21 +1,25 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef } from "react";
-import { BookOpen, FileText, Plus, Stethoscope, TriangleAlert, X } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { BookOpen, CheckCircle2, FileText, Loader2, Pencil, Plus, Stethoscope, TriangleAlert, X } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
 import { CategoryChip, sourceLine } from "@/components/briefing/paper-card";
 import {
   EDIT_LIMITS,
   SUMMARY_RECOMMENDED,
   blockText,
+  canInlineEdit,
   detailClinicalIsLong,
+  finalizeDraft,
+  overLimits,
   roundingText,
   textWarnings,
   withBlockText,
   withDetail,
   withRoundingText,
 } from "@/lib/briefing/card-edit";
-import type { PaperCardContent } from "@/lib/briefing/schema";
+import { parseCard, type PaperCardContent } from "@/lib/briefing/schema";
 import "@/components/briefing/briefing.css";
 
 /**
@@ -262,5 +266,111 @@ export function EditableBriefDetail({ draft, onChange, raw, meta, className }: P
         </div>
       </details>
     </section>
+  );
+}
+
+// ── 고치는 상태 (검수 화면·날짜별 작업 화면이 같이 쓴다) ───────────────────
+
+export type InlineCardEdit = ReturnType<typeof useInlineCardEdit>;
+
+/**
+ * 바로 고치기 상태: 고치는 중인 글, 저장, 취소(고친 게 있으면 두 번 눌러야 버림).
+ * paperId 가 바뀌면(다른 논문을 고르면) 고치던 글은 그 논문 것이 아니므로 고치는 중이 아닌 것으로 본다.
+ */
+export function useInlineCardEdit({
+  paperId,
+  card,
+  onSave,
+  startEditing = false,
+}: {
+  paperId: string | null;
+  card: PaperCardContent | null;
+  /** 저장. 실패하면 사람 말 오류를 돌려준다 */
+  onSave: (card: PaperCardContent) => Promise<string | null>;
+  /** 열자마자 고치는 상태로 (관리 탭의 "글 고치기"로 들어왔을 때) */
+  startEditing?: boolean;
+}) {
+  const [state, setState] = useState<{ id: string; draft: PaperCardContent } | null>(() =>
+    startEditing && paperId && card && canInlineEdit(card) ? { id: paperId, draft: card } : null
+  );
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [cancelArmed, setCancelArmed] = useState(false);
+  const draft = state && state.id === paperId ? state.draft : null;
+  const dirty = !!draft && JSON.stringify(draft) !== JSON.stringify(card);
+  const overs = draft ? overLimits(draft) : [];
+
+  const reset = () => {
+    setState(null);
+    setError("");
+    setCancelArmed(false);
+  };
+  return {
+    draft,
+    editing: draft !== null,
+    dirty,
+    overs,
+    saving,
+    error,
+    cancelArmed,
+    /** 고치기 시작 — 한 문단형이 아니면 false (부르는 쪽이 예전 고치기 창을 연다) */
+    start: (): boolean => {
+      if (!paperId || !card || !canInlineEdit(card)) return false;
+      setState({ id: paperId, draft: card });
+      setError("");
+      setCancelArmed(false);
+      return true;
+    },
+    change: (next: PaperCardContent) => {
+      if (!paperId) return;
+      setState({ id: paperId, draft: next });
+      setCancelArmed(false);
+      setError("");
+    },
+    save: async () => {
+      if (!draft || saving) return;
+      const parsed = parseCard(finalizeDraft(draft));
+      if (!parsed.ok) return setError(`형식이 맞지 않아요 (${parsed.error})`);
+      setSaving(true);
+      setError("");
+      try {
+        const err = await onSave(parsed.card);
+        if (err) setError(err);
+        else reset();
+      } catch {
+        setError("저장하지 못했어요. 잠시 뒤 다시 눌러 주세요.");
+      } finally {
+        setSaving(false);
+      }
+    },
+    cancel: () => {
+      if (dirty && !cancelArmed) return setCancelArmed(true);
+      reset();
+    },
+  };
+}
+
+/** 고치는 중에 승인 칸 자리에 오는 저장 · 취소 */
+export function EditSaveBar({ edit, className }: { edit: InlineCardEdit; className?: string }) {
+  return (
+    <div className={cn("space-y-2 rounded-2xl bg-card p-3 ring-2 ring-primary/40", className)}>
+      <p className="flex items-center gap-1.5 text-[13px] font-semibold text-primary">
+        <Pencil className="size-3.5" /> 고치는 중 — 점선 칸을 눌러 바로 고쳐요
+      </p>
+      {(edit.error || edit.overs.length > 0) && (
+        <p role="alert" className="text-[13px] font-medium text-status-late">
+          {edit.error || `너무 길어요: ${edit.overs.join(", ")}`}
+        </p>
+      )}
+      {edit.cancelArmed && <p className="text-[13px] font-medium text-status-ask">고친 내용이 사라져요. 한 번 더 누르면 취소돼요.</p>}
+      <div className="grid grid-cols-[1fr_auto] gap-2">
+        <Button className="h-11 rounded-xl text-[16px] font-bold" disabled={edit.saving || !edit.dirty || edit.overs.length > 0} onClick={edit.save}>
+          {edit.saving ? <Loader2 className="size-5 animate-spin" /> : <CheckCircle2 className="size-5" />} {edit.dirty ? "저장" : "바뀐 곳 없음"}
+        </Button>
+        <Button variant="outline" className="h-11 rounded-xl px-4 font-semibold" disabled={edit.saving} onClick={edit.cancel}>
+          {edit.cancelArmed ? "버리고 닫기" : "취소"}
+        </Button>
+      </div>
+    </div>
   );
 }

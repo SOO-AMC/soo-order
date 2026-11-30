@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { ArrowDown, ArrowUp, CalendarClock, ClipboardCheck, CalendarOff, CheckCircle2, ChevronDown, ChevronRight, CircleAlert, GripVertical, Inbox, Loader2, Newspaper, Plus, Send, Settings, Sparkles, Trash2, Undo2, Upload, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -10,7 +11,6 @@ import { PageHeader } from "@/components/page-header";
 import { BackButton } from "@/components/back-button";
 import { EmptyState, ListSkeleton } from "@/components/workspace/feedback";
 import { AutoFinder } from "@/components/briefing/admin/auto-finder";
-import { ReviewFlow } from "@/components/briefing/admin/review-flow";
 import { deletePaper, generatePaperCard } from "@/lib/actions/briefing-admin-actions";
 import { fetchPlanner, movePaper, reviewCleanPapers, uploadPapers, type PlannerData, type PlannerDay, type PlannerPaperRow } from "@/lib/actions/briefing-planner-actions";
 import { publishIssueNow } from "@/lib/actions/briefing-publish-actions";
@@ -32,7 +32,8 @@ const shortDate = (d: string) => formatIssueDate(d).slice(5);
  *    검수(검수 화면 /briefing/admin/review 또는 검수 링크 /review/…)에서 승인하면 앱이 빈 날짜에 넣고 08:30 예약 (2026-11-30~).
  * ① 직접 붙여넣기(접어 둠): 발행 날짜(기본은 다음 빈 날짜)를 정하고 논문 칸(탭)마다 요약을 하나씩 붙여넣는다.
  *    한 번에 올린 논문들이 그날의 브리핑이다 — 칸을 늘리면 그날 나가는 건수가 늘어난다(하루 6건까지).
- * ② 검수: 넘기면서 검수. 그날 논문이 전부 검수되면 앱이 08:30 발행을 예약한다.
+ * ② 검수: 목록의 논문·"넘기면서 검수"·"글 고치기"는 전부 검수 화면(/briefing/admin/review, 원장님 링크와 같은 화면)으로 간다
+ *    — 카드 위에서 바로 고치기도 거기 있다(2026-11-30, 예전 "넘기면서 검수" 창은 없앰).
  * ③ 발행 예정: 날짜별 묶음. 앱은 논문을 다른 날짜로 옮기지 않는다(지워도 당겨 채우지 않는다) — 옮기는 것은 여기서 직접.
  */
 export function BriefingPlanner() {
@@ -47,8 +48,7 @@ export function BriefingPlanner() {
   /** 고른 발행 날짜. null = 기본(다음 빈 날짜) */
   const [date, setDate] = useState<string | null>(null);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
-  /** 넘기면서 검수: null = 닫힘, "" = 처음부터, id = 그 논문부터 */
-  const [review, setReview] = useState<string | null>(null);
+  const router = useRouter();
   const [dragId, setDragId] = useState<string | null>(null);
   const [confirmPublish, setConfirmPublish] = useState<PlannerDay | null>(null);
   /** 논문 찾기가 도는 중 (그동안 다른 버튼을 막는다) */
@@ -127,7 +127,7 @@ export function BriefingPlanner() {
       if (failed > 0) setError(`카드 ${failed}장을 만들지 못했어요. 아래 "카드 만들기"를 다시 눌러 주세요.`);
       else setNotice(`${formatIssueDate(issueDate)} 논문 ${ids.length}건을 올리고 카드를 만들었어요. 검수하면 08:30 발행이 예약돼요.`);
       // 방금 올린 논문부터 바로 검수
-      if (failed < ids.length) setReview(ids[0]);
+      if (failed < ids.length) router.push(`/briefing/admin/review?paper=${ids[0]}`);
     });
 
   const handleMakeMissing = () =>
@@ -377,8 +377,10 @@ export function BriefingPlanner() {
               </Button>
             )}
             {pending.length > 0 && (
-              <Button className="h-9 rounded-lg text-[13px] font-bold" disabled={working} onClick={() => setReview("")}>
-                넘기면서 검수 <ChevronRight className="size-4" />
+              <Button asChild className="h-9 rounded-lg text-[13px] font-bold">
+                <Link href="/briefing/admin/review">
+                  넘기면서 검수 <ChevronRight className="size-4" />
+                </Link>
               </Button>
             )}
           </div>
@@ -392,7 +394,7 @@ export function BriefingPlanner() {
               const dup = data.duplicates[p.id];
               return (
                 <li key={p.id} className={cn("flex items-start gap-3 px-4 py-3", i > 0 && "border-t border-border")}>
-                  <button type="button" className="min-w-0 flex-1 text-left" disabled={working} onClick={() => setReview(p.id)}>
+                  <Link href={`/briefing/admin/review?paper=${p.id}`} className="min-w-0 flex-1 text-left">
                     <span className="block truncate text-sm font-semibold">{p.headline ?? p.raw_summary_text.split("\n")[0].slice(0, 90)}</span>
                     <span className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
                       <span className="rounded-md bg-secondary px-1.5 py-0.5 font-semibold tabular-nums text-subtle-foreground">{p.issue_date === QUEUE_DATE ? "날짜 미정" : shortDate(p.issue_date)}</span>
@@ -409,9 +411,9 @@ export function BriefingPlanner() {
                         </span>
                       )}
                     </span>
-                  </button>
+                  </Link>
                   <Button asChild variant="ghost" className="h-8 shrink-0 px-2 text-[13px] text-muted-foreground">
-                    <Link href={`/briefing/admin/${p.issue_date}?paper=${p.id}`}>글 고치기</Link>
+                    <Link href={`/briefing/admin/review?paper=${p.id}&edit=1`}>글 고치기</Link>
                   </Button>
                   <Button variant="ghost" size="icon" className="size-8 shrink-0 text-muted-foreground hover:text-status-late" disabled={working} onClick={() => handleDelete(p.id)} aria-label="이 논문 지우기">
                     {busy === `delete:${p.id}` ? <Loader2 className="size-4 animate-spin" /> : <Trash2 className="size-4" />}
@@ -571,19 +573,6 @@ export function BriefingPlanner() {
             ))}
           </div>
         </section>
-      )}
-
-      {review !== null && (
-        <ReviewFlow
-          papers={pending}
-          startId={review || null}
-          duplicates={data.duplicates}
-          perDay={perDay}
-          onClose={(changed) => {
-            setReview(null);
-            if (changed) reload();
-          }}
-        />
       )}
 
       <Dialog open={confirmPublish !== null} onOpenChange={(o) => !o && setConfirmPublish(null)}>

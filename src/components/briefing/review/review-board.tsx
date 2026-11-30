@@ -7,8 +7,8 @@ import { Button } from "@/components/ui/button";
 import { PaperCard } from "@/components/briefing/paper-card";
 import { PaperDetail } from "@/components/briefing/paper-detail";
 import { CardEditDialog } from "@/components/briefing/admin/card-edit-dialog";
-import { EditableBriefCard, EditableBriefDetail } from "@/components/briefing/review/inline-card-editor";
-import { canInlineEdit, finalizeDraft, overLimits } from "@/lib/briefing/card-edit";
+import { EditSaveBar, EditableBriefCard, EditableBriefDetail, useInlineCardEdit } from "@/components/briefing/review/inline-card-editor";
+import { canInlineEdit } from "@/lib/briefing/card-edit";
 import {
   approveReviewPaper,
   fetchReviewBoard,
@@ -23,7 +23,7 @@ import {
   type ScheduleItem,
 } from "@/lib/actions/briefing-review-actions";
 import { formatIssueDate } from "@/lib/briefing/kst";
-import { CATEGORY_LABEL, parseCard, type CategoryKey, type PaperCardContent } from "@/lib/briefing/schema";
+import { CATEGORY_LABEL, type CategoryKey, type PaperCardContent } from "@/lib/briefing/schema";
 import { PER_DAY_RANGE } from "@/lib/briefing/types";
 
 /** "2026.11.16 (월)" → "11.16 (월)" */
@@ -40,7 +40,17 @@ type Tab = "pending" | "schedule" | "rejected";
  * ② 발행 일정: 날짜별 건수(− +, 0 = 쉼)와 들어간 논문. 논문마다 날짜 바꾸기·자동·보류·승인 취소.
  * ③ 뺀 논문: 사유와 되살리기.
  */
-export function ReviewBoard({ token }: { token: string | null }) {
+export function ReviewBoard({
+  token,
+  initialPaperId = null,
+  initialEdit = false,
+}: {
+  token: string | null;
+  /** 이 논문부터 연다 (관리 탭 목록에서 누른 논문) */
+  initialPaperId?: string | null;
+  /** 그 논문을 고치는 상태로 연다 (관리 탭 "글 고치기") */
+  initialEdit?: boolean;
+}) {
   const [board, setBoard] = useState<Board | null>(null);
   const [loadError, setLoadError] = useState("");
   const [tab, setTab] = useState<Tab>("pending");
@@ -48,6 +58,8 @@ export function ReviewBoard({ token }: { token: string | null }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  /** 열자마자 고치는 상태로 열 논문 — 앞뒤로 넘기면 끈다 */
+  const [autoEditId, setAutoEditId] = useState<string | null>(initialEdit ? initialPaperId : null);
 
   const reload = useCallback(async () => {
     try {
@@ -66,14 +78,22 @@ export function ReviewBoard({ token }: { token: string | null }) {
     fetchReviewBoard(token)
       .then((res) => {
         if (!active) return;
-        if (res.ok) setBoard(res.data);
-        else setLoadError(res.error);
+        if (!res.ok) return setLoadError(res.error);
+        setBoard(res.data);
+        if (initialPaperId) {
+          const i = res.data.pending.findIndex((p) => p.id === initialPaperId);
+          if (i >= 0) setIdx(i);
+          else {
+            setAutoEditId(null);
+            setNotice("고르신 논문은 이미 검수했거나 뺀 논문이에요. 발행 일정·뺀 논문 탭에서 찾아 주세요.");
+          }
+        }
       })
       .catch(() => active && setLoadError("불러오지 못했어요. 잠시 뒤 다시 열어 주세요."));
     return () => {
       active = false;
     };
-  }, [token]);
+  }, [token, initialPaperId]);
 
   /** 서버 호출 공통: 하나씩, 실패하면 문구, 성공하면 목록 다시 읽기 */
   const act = async <T,>(key: string, fn: () => Promise<{ ok: true; data: T } | { ok: false; error: string }>, done?: (data: T) => string | void) => {
@@ -127,7 +147,8 @@ export function ReviewBoard({ token }: { token: string | null }) {
   };
 
   return (
-    <div className="space-y-4">
+    // @container: 2단은 화면 폭이 아니라 이 칸의 폭으로 정한다(관리자 화면은 사이드바만큼 좁다)
+    <div className="@container space-y-4">
       {/* 한 줄 상황 */}
       <div className={cn("flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl px-4 py-3 text-sm", board.stock <= 2 ? "bg-status-ask-bg text-status-ask" : "bg-status-done-bg text-status-done")}>
         {board.stock <= 2 ? <CircleAlert className="size-[18px] shrink-0" /> : <CheckCircle2 className="size-[18px] shrink-0" />}
@@ -179,8 +200,15 @@ export function ReviewBoard({ token }: { token: string | null }) {
             total={pending.length}
             firstDate={board.firstDate}
             busy={busy}
-            onPrev={() => setIdx((i) => Math.max(0, i - 1))}
-            onNext={() => setIdx((i) => Math.min(pending.length - 1, i + 1))}
+            startEditing={autoEditId === cur.id}
+            onPrev={() => {
+              setAutoEditId(null);
+              setIdx((i) => Math.max(0, i - 1));
+            }}
+            onNext={() => {
+              setAutoEditId(null);
+              setIdx((i) => Math.min(pending.length - 1, i + 1));
+            }}
             onApprove={async (date) =>
               toTop(await act(`approve-${cur.id}`, () => approveReviewPaper(token, cur.id, date), (d) => (d.date ? `승인했어요. ${formatIssueDate(d.date)} 08:30에 나가요.` : "승인했어요. 비어 있는 날이 생기면 들어가요.")))
             }
@@ -261,6 +289,7 @@ function PendingView({
   onApprove,
   onReject,
   onSaveCard,
+  startEditing = false,
 }: {
   paper: ReviewPaper;
   index: number;
@@ -272,6 +301,8 @@ function PendingView({
   onApprove: (date: string | null) => Promise<boolean>;
   onReject: (note: string, replace: boolean) => Promise<boolean>;
   onSaveCard: (card: PaperCardContent) => Promise<string | null>;
+  /** 열자마자 고치는 상태로 (관리 탭 "글 고치기") */
+  startEditing?: boolean;
 }) {
   /** null = 자동(가장 가까운 빈 날) */
   const [date, setDate] = useState<string | null>(paper.pinned ? paper.date : null);
@@ -279,75 +310,22 @@ function PendingView({
   const [note, setNote] = useState("");
   /** 빼면 같은 분야 새 후보 찾기 (자동으로 찾은 논문만) */
   const [replace, setReplace] = useState(true);
-  /** 한 문단형이 아닌 카드(직접 붙여넣은 논문 등)는 예전 고치기 창 */
-  const [editOpen, setEditOpen] = useState(false);
-  const [rawOpen, setRawOpen] = useState(false);
-  /** 카드 위에서 바로 고치는 중인 글 (null = 고치는 중 아님) */
-  const [draft, setDraft] = useState<PaperCardContent | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [editError, setEditError] = useState("");
-  /** 고친 게 있는데 취소를 한 번 눌렀다 — 한 번 더 누르면 버린다 */
-  const [cancelArmed, setCancelArmed] = useState(false);
-  const editing = draft !== null;
-  const working = !!busy || editing;
   const card = paper.card;
+  /** 한 문단형이 아닌 카드(직접 붙여넣은 논문 등)는 예전 고치기 창 */
+  const [editOpen, setEditOpen] = useState(() => startEditing && !!card && !canInlineEdit(card));
+  /** 카드 위에서 바로 고치기 (inline-card-editor.tsx) */
+  const edit = useInlineCardEdit({ paperId: paper.id, card, onSave: onSaveCard, startEditing });
+  const draft = edit.draft;
+  const editing = edit.editing;
+  const [rawOpen, setRawOpen] = useState(startEditing);
+  const working = !!busy || editing;
   const meta = [paper.sourceUrl ?? "", paper.doi ?? ""];
 
   const startEdit = () => {
-    if (!card) return;
-    if (!canInlineEdit(card)) return setEditOpen(true);
-    setDraft(card);
-    setEditError("");
-    setCancelArmed(false);
-    setRawOpen(true);
+    if (edit.start()) setRawOpen(true);
+    else if (card) setEditOpen(true);
   };
-  const changeDraft = (next: PaperCardContent) => {
-    setDraft(next);
-    setCancelArmed(false);
-    setEditError("");
-  };
-  const dirty = !!draft && JSON.stringify(draft) !== JSON.stringify(card);
-  const overs = draft ? overLimits(draft) : [];
-  const saveDraft = async () => {
-    if (!draft || saving) return;
-    const parsed = parseCard(finalizeDraft(draft));
-    if (!parsed.ok) return setEditError(`형식이 맞지 않아요 (${parsed.error})`);
-    setSaving(true);
-    setEditError("");
-    const err = await onSaveCard(parsed.card);
-    setSaving(false);
-    if (err) setEditError(err);
-    else setDraft(null);
-  };
-  const cancelEdit = () => {
-    if (dirty && !cancelArmed) return setCancelArmed(true);
-    setDraft(null);
-    setCancelArmed(false);
-    setEditError("");
-  };
-
-  /** 고치는 중에는 승인 칸 대신 저장 · 취소 */
-  const editBar = (className: string) => (
-    <div className={cn("space-y-2 rounded-2xl bg-card p-3 ring-2 ring-primary/40", className)}>
-      <p className="flex items-center gap-1.5 text-[13px] font-semibold text-primary">
-        <Pencil className="size-3.5" /> 고치는 중 — 점선 칸을 눌러 바로 고쳐요
-      </p>
-      {(editError || overs.length > 0) && (
-        <p role="alert" className="text-[13px] font-medium text-status-late">
-          {editError || `너무 길어요: ${overs.join(", ")}`}
-        </p>
-      )}
-      {cancelArmed && <p className="text-[13px] font-medium text-status-ask">고친 내용이 사라져요. 한 번 더 누르면 취소돼요.</p>}
-      <div className="grid grid-cols-[1fr_auto] gap-2">
-        <Button className="h-11 rounded-xl text-[16px] font-bold" disabled={saving || !dirty || overs.length > 0} onClick={saveDraft}>
-          {saving ? <Loader2 className="size-5 animate-spin" /> : <CheckCircle2 className="size-5" />} {dirty ? "저장" : "바뀐 곳 없음"}
-        </Button>
-        <Button variant="outline" className="h-11 rounded-xl px-4 font-semibold" disabled={saving} onClick={cancelEdit}>
-          {cancelArmed ? "버리고 닫기" : "취소"}
-        </Button>
-      </div>
-    </div>
-  );
+  const editBar = (className: string) => <EditSaveBar edit={edit} className={className} />;
 
   /** 승인 · 고치기 · 빼기 — 휴대폰은 화면 아래에 붙이고(엄지로), PC 는 카드 밑에 둔다 */
   const actionBar = (className: string) => (
@@ -425,10 +403,10 @@ function PendingView({
   );
 
   return (
-    <section className="space-y-3 lg:grid lg:grid-cols-[400px_minmax(0,1fr)] lg:items-start lg:gap-6 lg:space-y-0">
-      {/* 왼쪽(PC): 승인 칸 + 직원 휴대폰에 보이는 카드 — 해설을 내려 읽는 동안 따라온다.
+    <section className="space-y-3 @[880px]:grid @[880px]:grid-cols-[400px_minmax(0,1fr)] @[880px]:items-start @[880px]:gap-6 @[880px]:space-y-0">
+      {/* 왼쪽(넓은 칸): 승인 칸 + 직원 휴대폰에 보이는 카드 — 해설을 내려 읽는 동안 따라온다.
           승인 칸을 카드 위에 둬야 낮은 노트북 화면에서도 늘 보인다. */}
-      <div className="space-y-3 lg:sticky lg:top-4">
+      <div className="space-y-3 @[880px]:sticky @[880px]:top-[var(--review-sticky-top,1rem)]">
         <div className="flex items-center gap-2">
           <Button variant="outline" size="icon" className="size-9 rounded-lg" aria-label="앞 논문" disabled={index === 0 || working} onClick={onPrev}>
             <ChevronLeft className="size-4" />
@@ -451,9 +429,9 @@ function PendingView({
             <span className="mt-0.5 block">{paper.warnings.map((w) => `"${w.token}"`).join(", ")} — 원문에서 찾지 못했어요. 원문과 맞는지 봐 주세요.</span>
           </div>
         )}
-        {editing ? editBar("hidden shadow-card lg:block") : actionBar("hidden shadow-card lg:block")}
+        {editing ? editBar("hidden shadow-card @[880px]:block") : actionBar("hidden shadow-card @[880px]:block")}
         {draft ? (
-          <EditableBriefCard draft={draft} onChange={changeDraft} raw={paper.raw} meta={meta} className="mx-auto w-full max-w-[420px]" />
+          <EditableBriefCard draft={draft} onChange={edit.change} raw={paper.raw} meta={meta} className="mx-auto w-full max-w-[420px]" />
         ) : card ? (
           <PaperCard card={card} variant="mobile" className="mx-auto w-full max-w-[420px]" />
         ) : (
@@ -461,9 +439,9 @@ function PendingView({
         )}
       </div>
 
-      {/* 오른쪽(PC): 해설(직원이 "해설 보기"에서 보는 내용) + 원문 */}
+      {/* 오른쪽(넓은 칸): 해설(직원이 "해설 보기"에서 보는 내용) + 원문 */}
       <div className="space-y-3">
-        {draft ? <EditableBriefDetail draft={draft} onChange={changeDraft} raw={paper.raw} meta={meta} className="w-full" /> : card && <PaperDetail card={card} className="w-full" />}
+        {draft ? <EditableBriefDetail draft={draft} onChange={edit.change} raw={paper.raw} meta={meta} className="w-full" /> : card && <PaperDetail card={card} className="w-full" />}
         <div className="rounded-xl bg-card ring-1 ring-border">
           <button type="button" aria-expanded={rawOpen} onClick={() => setRawOpen((o) => !o)} className="flex w-full items-center gap-2 px-4 py-3 text-left text-sm font-semibold">
             <FileText className="size-4 text-subtle-foreground" /> 원문(초록) 보기
@@ -473,7 +451,7 @@ function PendingView({
         </div>
       </div>
 
-      {editing ? editBar("sticky bottom-3 z-10 shadow-lg lg:hidden") : actionBar("sticky bottom-3 z-10 shadow-lg lg:hidden")}
+      {editing ? editBar("sticky bottom-3 z-10 shadow-lg @[880px]:hidden") : actionBar("sticky bottom-3 z-10 shadow-lg @[880px]:hidden")}
 
       {card && editOpen && <CardEditDialog open={editOpen} onOpenChange={setEditOpen} card={card} rawText={paper.raw} onSave={onSaveCard} />}
     </section>

@@ -121,7 +121,7 @@ pnpm lint
 - 계산은 `lib/briefing/planner.ts` 의 `settlePlan()`(순수 함수, 테스트 있음), DB 반영은 `lib/briefing/plan-sync.ts` 의 `syncPlan()` → DB 함수 `briefing_apply_plan()`(바뀐 것만, 전부 아니면 전무). **논문을 바꾸는 관리자 액션은 끝에 `settle()`/`syncPlan()` 을 부른다** — 새 액션을 더하면 똑같이 할 것. 관리 첫 화면을 열 때도 한 번 맞춘다.
 - 내일부터 예약된 날이 2일치보다 적으면 관리자에게 하루 한 번 알린다(`warnIfStockLow`, 첫 조회 때·크론 공통, `BRIEFING_INTERNAL_NOTIFY=on` 일 때만 실제 알림).
 - 같은 글·같은 DOI·같은 제목으로 이미 올린 논문은 "중복 의심"으로 표시한다(막지는 않는다).
-- 화면: `components/briefing/admin/planner.tsx`(첫 화면), `review-flow.tsx`(넘기면서 검수), `plan-settings-form.tsx`. 액션: `lib/actions/briefing-planner-actions.ts`.
+- 화면: `components/briefing/admin/planner.tsx`(첫 화면), 검수는 전부 `review/review-board.tsx`(검수 화면 `/briefing/admin/review` — 관리 탭 목록의 제목은 `?paper=`, "글 고치기"는 `&edit=1` 로 그 논문을 바로 연다. 예전 `review-flow.tsx` 는 2026-11-30 삭제), `plan-settings-form.tsx`. 액션: `lib/actions/briefing-planner-actions.ts`.
 - 이 방식 전에 잠깐 "대기함에 올리면 앱이 하루 N건씩 날짜를 채우는" 방식이 있었다(커밋 32b6d76). 사용자가 날짜를 직접 정하고 날마다 건수가 달라도 되는 쪽을 골라 바꿨다 — 되돌리지 말 것.
 
 ## 발행

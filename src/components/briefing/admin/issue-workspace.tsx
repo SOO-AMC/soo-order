@@ -40,6 +40,7 @@ import { BackButton } from "@/components/back-button";
 import { PaperCard, type CardVariant } from "@/components/briefing/paper-card";
 import { CardEditDialog } from "@/components/briefing/admin/card-edit-dialog";
 import { FitWidth } from "@/components/briefing/fit-width";
+import { EditSaveBar, EditableBriefCard, EditableBriefDetail, useInlineCardEdit } from "@/components/briefing/review/inline-card-editor";
 import { PublishPanel } from "@/components/briefing/admin/publish-panel";
 import {
   addPaper,
@@ -294,6 +295,8 @@ export function IssueWorkspace({
     setNotice(res.data.paper.review_status === "reviewed" ? "카드를 고쳤어요. 직원 화면에 바로 반영돼요." : "카드를 고쳤어요. 검수를 다시 해 주세요.");
     return null;
   };
+  /** 한 문단형 카드는 미리보기 자리에서 바로 고친다(검수 화면과 같은 방식). 그 밖의 카드는 예전 고치기 창 */
+  const edit = useInlineCardEdit({ paperId: current?.id ?? null, card, onSave: handleSaveCard });
 
   const handleDelete = () =>
     run("delete", async () => {
@@ -329,7 +332,8 @@ export function IssueWorkspace({
   const status: IssueStatus = issue?.status === "scheduled" && !publish.ok ? "draft" : (issue?.status ?? "draft");
   /** 발행된 묶음은 잠근다 (서버도 막는다) */
   const locked = status === "published";
-  const blocked = !!busy || locked;
+  // 카드를 바로 고치는 동안에는 다시 만들기·검수 등을 막는다(고치던 글이 덮이지 않게) — 저장하거나 취소하면 풀린다
+  const blocked = !!busy || locked || edit.editing;
   const papersKey = papers.map((p) => `${p.id}:${p.updated_at}`).join("|");
 
   return (
@@ -531,7 +535,19 @@ export function IssueWorkspace({
         </section>
 
         {/* ───────── 오른쪽: 그 논문의 카드 1장 ───────── */}
-        <section className="flex min-w-0 flex-col gap-3 rounded-xl bg-card p-5 ring-1 ring-border lg:sticky lg:top-[calc(var(--page-top)+4.5rem)]">
+        <section className={cn("flex min-w-0 flex-col gap-3 rounded-xl bg-card p-5 ring-1 ring-border", !edit.editing && "lg:sticky lg:top-[calc(var(--page-top)+4.5rem)]")}>
+          {edit.draft && current ? (
+            <>
+              <h2 className="flex items-center gap-2 text-lg font-extrabold tracking-tight">
+                <Pencil className="size-5 text-subtle-foreground" /> 카드 고치기
+                <span className="text-[13px] font-medium text-muted-foreground">왼쪽 원문과 나란히 보며 고쳐요</span>
+              </h2>
+              <EditableBriefCard draft={edit.draft} onChange={edit.change} raw={current.raw_summary_text} meta={[current.source_url ?? "", current.doi ?? ""]} className="mx-auto w-full max-w-[420px]" />
+              <EditableBriefDetail draft={edit.draft} onChange={edit.change} raw={current.raw_summary_text} meta={[current.source_url ?? "", current.doi ?? ""]} />
+              <EditSaveBar edit={edit} className="sticky bottom-3 z-10 shadow-lg" />
+            </>
+          ) : (
+            <>
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="flex items-center gap-2 text-lg font-extrabold tracking-tight">
               <Eye className="size-5 text-subtle-foreground" /> 카드뉴스 미리보기
@@ -674,7 +690,7 @@ export function IssueWorkspace({
           {/* 카드 다루기 */}
           {current && card && (
             <div className="flex flex-wrap gap-2">
-              <Button variant="outline" className="h-10 rounded-lg" disabled={!!busy} onClick={() => setEditOpen(true)}>
+              <Button variant="outline" className="h-10 rounded-lg" disabled={!!busy} onClick={() => !edit.start() && setEditOpen(true)}>
                 <Pencil className="size-4" /> {locked ? "오타 고치기" : "글·템플릿 고치기"}
               </Button>
               {current.previous_card_content && (
@@ -712,6 +728,8 @@ export function IssueWorkspace({
                 {textDirty ? "글을 먼저 저장해 주세요" : "원문과 맞는지 확인했어요 · 검수 완료"}
               </Button>
             )
+          )}
+            </>
           )}
         </section>
       </div>
