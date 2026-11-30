@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { ArrowDown, ArrowUp, CalendarClock, CalendarOff, CheckCircle2, ChevronDown, ChevronRight, CircleAlert, GripVertical, Inbox, Loader2, Newspaper, Plus, Send, Settings, Sparkles, Trash2, Undo2, Upload, X } from "lucide-react";
+import { ArrowDown, ArrowUp, CalendarClock, ClipboardCheck, CalendarOff, CheckCircle2, ChevronDown, ChevronRight, CircleAlert, GripVertical, Inbox, Loader2, Newspaper, Plus, Send, Settings, Sparkles, Trash2, Undo2, Upload, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -28,7 +28,8 @@ const shortDate = (d: string) => formatIssueDate(d).slice(5);
 /**
  * 논문 브리핑 관리 첫 화면 — 논문을 찾거나 올리고, 날짜별로 본다.
  *
- * ⓪ 논문 찾기(기본): 날짜를 고르고 누르면 내과·외과·영상·응급 분야마다 최근 논문을 1건씩 찾아 카드로 만든다. 검수 없이 08:30 예약 (auto-finder.tsx).
+ * ⓪ 검수할 논문 찾기(기본): 내과·외과·영상·응급 분야마다 최근 논문을 1건씩 찾아 카드로 만들어 검수 대기에 넣는다 (auto-finder.tsx).
+ *    검수(검수 화면 /briefing/admin/review 또는 검수 링크 /review/…)에서 승인하면 앱이 빈 날짜에 넣고 08:30 예약 (2026-11-30~).
  * ① 직접 붙여넣기(접어 둠): 발행 날짜(기본은 다음 빈 날짜)를 정하고 논문 칸(탭)마다 요약을 하나씩 붙여넣는다.
  *    한 번에 올린 논문들이 그날의 브리핑이다 — 칸을 늘리면 그날 나가는 건수가 늘어난다(하루 6건까지).
  * ② 검수: 넘기면서 검수. 그날 논문이 전부 검수되면 앱이 08:30 발행을 예약한다.
@@ -233,7 +234,7 @@ export function BriefingPlanner() {
         {low ? <CircleAlert className="size-[18px] shrink-0" /> : <CheckCircle2 className="size-[18px] shrink-0" />}
         <b className="font-bold">{data.stock === 0 ? "예약된 논문이 없어요" : `앞으로 ${data.stock}일치가 예약됐어요`}</b>
         <span className="text-[13px] font-medium opacity-90">
-          {nextScheduled ? `다음 발행 ${formatIssueDate(nextScheduled.date)} 08:30 · ${nextScheduled.papers.length}건` : "논문을 찾으면 08:30 발행이 예약돼요"}
+          {nextScheduled ? `다음 발행 ${formatIssueDate(nextScheduled.date)} 08:30 · ${nextScheduled.papers.length}건` : "논문을 찾아 검수하면 08:30 발행이 예약돼요"}
         </span>
       </div>
 
@@ -254,7 +255,7 @@ export function BriefingPlanner() {
       )}
 
       {/* ⓪ 논문 찾기 */}
-      <AutoFinder today={today} defaultDate={data.defaultDate} lockedDates={data.lockedDates} disabled={!!busy} onBusyChange={setFinderBusy} onChanged={reload} />
+      <AutoFinder pendingCount={data.pending.length} disabled={!!busy} onBusyChange={setFinderBusy} onChanged={reload} />
 
       {/* ① 직접 붙여넣기: 날짜 + 논문 칸(탭) — 접어 둔다 */}
       <section className="rounded-xl bg-card p-4 ring-1 ring-border lg:p-5">
@@ -612,18 +613,25 @@ function Shell({ children }: { children: React.ReactNode }) {
     <>
       <PageHeader
         title="공부합시다 관리"
-        description={<span className="hidden sm:inline">매일 08:30 · 올린 날짜에 발행</span>}
+        description={<span className="hidden sm:inline">매일 08:30 · 검수한 것만 발행</span>}
         leading={
           <div className="lg:hidden">
             <BackButton fallbackHref="/more" />
           </div>
         }
         action={
-          <Button asChild variant="outline" className="h-9 rounded-lg px-3 text-[13px]">
-            <Link href="/briefing/admin/settings">
-              <Settings className="size-4" /> 설정
-            </Link>
-          </Button>
+          <div className="flex items-center gap-1.5">
+            <Button asChild className="h-9 rounded-lg px-3 text-[13px]">
+              <Link href="/briefing/admin/review">
+                <ClipboardCheck className="size-4" /> 검수·일정
+              </Link>
+            </Button>
+            <Button asChild variant="outline" className="h-9 rounded-lg px-3 text-[13px]">
+              <Link href="/briefing/admin/settings">
+                <Settings className="size-4" /> 설정
+              </Link>
+            </Button>
+          </div>
         }
       />
       <div className="mx-auto max-w-md space-y-4 p-4 md:max-w-2xl lg:max-w-4xl lg:px-6">{children}</div>

@@ -200,3 +200,39 @@ describe("중복 올림 찾기", () => {
     expect(findDuplicate(item("t"), [item("o")])).toBeNull();
   });
 });
+
+describe("자동 배치 (날짜 고정이 아닌 논문, 2026-11-30~)", () => {
+  const float = (id: string, issueDate: string, reviewedAt: string | null, extra: Partial<PlanPaper> = {}): PlanPaper => ({
+    id, issueDate, order: 1, reviewed: reviewedAt !== null, hasCard: true, pinned: false, reviewedAt, ...extra,
+  });
+  const cap = (perDay: number, counts: Record<string, number> = {}, locked: string[] = []) => ({ perDay, counts, lockedDates: new Set(locked) });
+
+  it("검수 전 논문은 날짜 미정에 있고, 검수한 순서대로 오늘(08:30 전)부터 하루 1건씩 들어간다", () => {
+    const papers = [float("a", QUEUE_DATE, null), float("b", QUEUE_DATE, "2026-11-15T02:00:00Z"), float("c", QUEUE_DATE, "2026-11-15T01:00:00Z")];
+    const plan = settlePlan({ papers, now: BEFORE, capacity: cap(1) });
+    expect(layout(plan)).toEqual(["2026-11-16:c:scheduled", "2026-11-17:b:scheduled"]);
+    expect(plan.queueIds).toEqual(["a"]);
+  });
+
+  it("08:30이 지났으면 내일부터, 날짜를 고정한 논문 자리는 남기고, 날짜별 건수(0 = 쉼)를 따른다", () => {
+    const papers = [on("p", "2026-11-17", 1), float("x", QUEUE_DATE, "2026-11-15T01:00:00Z"), float("y", QUEUE_DATE, "2026-11-15T02:00:00Z"), float("z", QUEUE_DATE, "2026-11-15T03:00:00Z")];
+    const plan = settlePlan({ papers, now: AFTER, capacity: cap(1, { "2026-11-18": 0, "2026-11-19": 2 }) });
+    expect(layout(plan)).toEqual(["2026-11-17:p:scheduled", "2026-11-19:x,y:scheduled", "2026-11-20:z:scheduled"]);
+  });
+
+  it("앞 날짜가 비면 당겨지고, 잠긴 날은 건너뛰고, 뺀 논문은 날짜 미정으로 간다", () => {
+    const papers = [float("a", "2026-11-18", "2026-11-15T01:00:00Z"), float("r", "2026-11-17", "2026-11-15T00:00:00Z", { rejected: true })];
+    const plan = settlePlan({ papers, now: BEFORE, capacity: cap(1, {}, ["2026-11-16"]) });
+    expect(layout(plan)).toEqual(["2026-11-17:a:scheduled"]);
+    expect(plan.queueIds).toEqual(["r"]);
+  });
+
+  it("옮기라고 시킨 논문은 자동 배치하지 않는다, capacity 가 없으면 예전처럼 아무것도 옮기지 않는다", () => {
+    const papers = [float("a", QUEUE_DATE, "2026-11-15T01:00:00Z"), float("b", QUEUE_DATE, "2026-11-15T02:00:00Z")];
+    const moved = settlePlan({ papers, now: BEFORE, capacity: cap(1), moves: [{ id: "b", date: "2026-11-20" }] });
+    expect(layout(moved)).toEqual(["2026-11-16:a:scheduled", "2026-11-20:b:scheduled"]);
+    const legacy = settlePlan({ papers, now: BEFORE });
+    expect(legacy.days).toEqual([]);
+    expect(legacy.queueIds).toEqual(["a", "b"]);
+  });
+});

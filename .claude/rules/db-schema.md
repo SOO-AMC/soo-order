@@ -33,6 +33,12 @@ id, type(received/sent), record_date, hospital_name(표준 이름), `hospital_id
 - `blood_hospital_aliases`: hospital_id, alias, alias_key(유니크) — 관리자만 쓰기
 - 트리거 `blood_records_hospital`: 저장 때 hospital_id 로 이름을 표준 이름으로 맞추고, 이름만 오면 찾아 붙이거나 새 병원을 만든다. RPC `rename_blood_hospital` · `merge_blood_hospitals`(관리자)
 
+## 공부합시다(논문 브리핑) 검수 (`supabase/migrate-briefing-review.sql`)
+- `briefing_papers` + `date_pinned`(기본 true = 사람이 둔 날짜, false = 검수 뒤 앱이 빈 날에 넣음) · `rejected_at`·`review_note`(검수에서 뺌, 지우지 않음) · `reviewer_label`(검수한 사람 이름, 링크 검수자 포함)
+- `briefing_issues.planned_count`: 그날 건수(0~6, 0 = 쉼). 없으면 `briefing_settings.papers_per_day`(기본 1)
+- `briefing_review_links`: token_hash(sha256)·label·expires_at·revoked_at·last_used_at (+ `migrate-briefing-review-notify.sql`: token_enc(알림 메시지용 링크만 암호화한 비밀값). notify_email·last_notified_at 은 쓰지 않음) — **정책 없음 = 서버만**. 검수 링크 `/review/비밀값`
+- `briefing_apply_plan()` 은 관리자 또는 service_role 만
+
 ## activity_logs
 id, user_id, user_name, category(auth/order/dispatch/inspection/return/account/price/blood/leave), action, description, metadata(JSONB), created_at
 

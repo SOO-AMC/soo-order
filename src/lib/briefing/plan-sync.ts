@@ -6,14 +6,16 @@ import { DEFAULT_PLAN_SETTINGS, LEGACY_LIMITS, PER_DAY_RANGE, PLAN_LIMITS, QUEUE
 /**
  * 논문 브리핑 날짜 묶음의 예약 상태를 DB 에 맞춘다 ("use server" 밖 — 액션들이 같이 쓴다).
  *
- * 관리자가 논문을 올리고·검수하고·지우고·옮길 때마다, 그리고 관리 화면을 열 때 부른다.
- * 논문은 스스로 옮기지 않는다 — moves 로 시킨 것만 옮긴다. 그날 논문이 전부 검수돼 있으면 08:30 예약, 아니면 초안.
+ * 관리자·검수자가 논문을 올리고·검수하고·지우고·옮길 때마다, 그리고 관리·검수 화면을 열 때 부른다.
+ * 날짜가 고정된 논문은 moves 로 시킨 것만 옮긴다. 고정되지 않은 논문(자동으로 찾은 것)은 검수가 끝나면 빈자리에 들어간다(planner.ts).
+ * 그날 논문이 전부 검수돼 있으면 08:30 예약, 아니면 초안.
  * 계산은 planner.ts(순수 함수)가 하고, 여기서는 지금 상태를 읽고 → 바뀐 것만 briefing_apply_plan() 으로 한 번에 적용한다.
  *
  * supabase/migrate-briefing-planner.sql 을 아직 실행하지 않았으면 ready=false 로 돌려주고 아무것도 하지 않는다
  * (그동안은 예전 방식 — 날짜를 골라 직접 넣고 예약 — 이 그대로 동작한다).
  *
- * 호출하는 쪽이 requireAdmin() 으로 권한을 확인한 뒤에 부른다. DB 함수도 관리자만 받는다.
+ * 호출하는 쪽이 requireAdmin() 또는 검수 링크 확인(review-access.ts)으로 권한을 확인한 뒤에 부른다.
+ * DB 함수는 관리자 또는 서버(service_role)만 받는다.
  */
 
 /** PostgREST: 표·함수가 없을 때의 오류 코드 */
@@ -64,7 +66,15 @@ export async function syncPlan(
 
   const today = kstDate(now);
   // 아직 발행 전인 묶음 전부 + 오늘 이후의 발행된 묶음(그 날짜는 건너뛰어야 한다)
-  const { data: issueRows, error: issueErr } = await sb.from("briefing_issues").select("id, issue_date, status, scheduled_at").or(`status.neq.published,issue_date.gte.${today}`);
+  // planned_count·date_pinned 는 migrate-briefing-review.sql 이후에만 있다 → 없으면 예전처럼(자동 배치 없이) 돈다
+  const issueFilter = `status.neq.published,issue_date.gte.${today}`;
+  let review = true;
+  let issueRes = await sb.from("briefing_issues").select("id, issue_date, status, scheduled_at, planned_count").or(issueFilter);
+  if (issueRes.error?.code === "42703") {
+    review = false;
+    issueRes = (await sb.from("briefing_issues").select("id, issue_date, status, scheduled_at").or(issueFilter)) as typeof issueRes;
+  }
+  const { data: issueRows, error: issueErr } = issueRes;
   if (issueErr) {
     console.error("[briefing] 배치: 묶음 조회 실패:", issueErr.message);
     return { ready: true, changed: false, error: "failed", config };
@@ -82,22 +92,31 @@ export async function syncPlan(
     // has = 카드가 있으면 1, 없으면 null (카드 전체를 읽지 않는다)
     const { data: paperRows, error: paperErr } = await sb
       .from("briefing_papers")
-      .select("id, issue_id, display_order, review_status, has:card_content->schemaVersion")
+      .select(`id, issue_id, display_order, review_status, has:card_content->schemaVersion${review ? ", date_pinned, reviewed_at, rejected_at" : ""}`)
       .in("issue_id", open.map((i) => i.id));
     if (paperErr) {
       console.error("[briefing] 배치: 논문 조회 실패:", paperErr.message);
       return { ready: true, changed: false, error: "failed", config };
     }
-    papers = ((paperRows as unknown as { id: string; issue_id: string; display_order: number; review_status: string; has: unknown }[] | null) ?? []).map((p) => ({
+    type Row = { id: string; issue_id: string; display_order: number; review_status: string; has: unknown; date_pinned?: boolean; reviewed_at?: string | null; rejected_at?: string | null };
+    papers = ((paperRows as unknown as Row[] | null) ?? []).map((p) => ({
       id: p.id,
       issueDate: dateOf.get(p.issue_id) ?? QUEUE_DATE,
       order: p.display_order,
       reviewed: p.review_status === "reviewed",
       hasCard: p.has !== null && p.has !== undefined,
+      pinned: p.date_pinned ?? true,
+      reviewedAt: p.reviewed_at ?? null,
+      rejected: !!p.rejected_at,
     }));
   }
 
-  const plan = settlePlan({ papers, now, moves: opts.moves });
+  // 날짜별 건수 (비어 있으면 하루 기본 건수)
+  const counts: Record<string, number> = {};
+  for (const i of issues as (IssueRow & { planned_count?: number | null })[]) if (typeof i.planned_count === "number") counts[i.issue_date] = i.planned_count;
+  const capacity = review ? { perDay: config.settings.perDay, counts, lockedDates } : undefined;
+
+  const plan = settlePlan({ papers, now, moves: opts.moves, capacity });
   const current: CurrentIssue[] = open.map((i) => ({ date: i.issue_date, status: i.status as "draft" | "scheduled", scheduledAt: i.scheduled_at }));
   const changes = planChanges(papers, current, plan);
   if (changes.items.length === 0 && changes.days.length === 0) return { ready: true, changed: false, plan, config };
@@ -113,7 +132,7 @@ export async function syncPlan(
 }
 
 /** 그 날짜의 묶음 (없으면 만든다). 호출자가 requireAdmin() 으로 권한을 확인한 뒤에 부른다 */
-export async function ensureIssue(supabase: SupabaseClient, issueDate: string, userId: string): Promise<{ id: string; status: IssueStatus; scheduled_at: string | null } | null> {
+export async function ensureIssue(supabase: SupabaseClient, issueDate: string, userId: string | null): Promise<{ id: string; status: IssueStatus; scheduled_at: string | null } | null> {
   type Row = { id: string; status: IssueStatus; scheduled_at: string | null };
   const cols = "id, status, scheduled_at";
   const found = await supabase.from("briefing_issues").select(cols).eq("issue_date", issueDate).maybeSingle();

@@ -10,6 +10,7 @@ import { DEFAULT_INTERVAL, MAX_INTERVAL, MIN_INTERVAL } from "@/lib/briefing/rou
 import { MAX_PAPERS, MIN_PAPERS } from "@/lib/briefing/types";
 import { PlanSettingsForm } from "@/components/briefing/admin/plan-settings-form";
 import { NaverWorksTestButton } from "@/components/briefing/admin/naverworks-test-button";
+import { ReviewLinksPanel } from "@/components/briefing/admin/review-links-panel";
 
 const publishTime = `${String(PUBLISH_HOUR).padStart(2, "0")}:${String(PUBLISH_MINUTE).padStart(2, "0")}`;
 
@@ -52,12 +53,19 @@ export function BriefingSettings({ data }: { data: BriefingSettingsData | null }
           <>
             {data.planReady && (
               <section>
-                <h2 className="mb-2 px-1 text-[13px] font-semibold text-subtle-foreground">올리기</h2>
+                <h2 className="mb-2 px-1 text-[13px] font-semibold text-subtle-foreground">하루 건수</h2>
                 <div className="overflow-hidden rounded-xl bg-card ring-1 ring-border">
                   <PlanSettingsForm initial={data.plan} />
                 </div>
               </section>
             )}
+
+            <section>
+              <h2 className="mb-2 px-1 text-[13px] font-semibold text-subtle-foreground">검수 링크 (수오더 계정 없이 검수)</h2>
+              <div className="overflow-hidden rounded-xl bg-card ring-1 ring-border">
+                <ReviewLinksPanel />
+              </div>
+            </section>
 
             <section>
               <h2 className="mb-2 px-1 text-[13px] font-semibold text-subtle-foreground">네이버웍스 알림 시험</h2>

@@ -1,213 +1,185 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { CheckCircle2, CircleAlert, ExternalLink, Loader2, RefreshCw, Search } from "lucide-react";
+import { useState } from "react";
+import { CheckCircle2, CircleAlert, ExternalLink, Loader2, PackagePlus, Plus, RefreshCw, Search } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { findBriefingPaper, foundCategories } from "@/lib/actions/briefing-finder-actions";
+import { findBriefingPaper, prefindCategories } from "@/lib/actions/briefing-finder-actions";
 import { FIND_CATEGORIES, RECENT_DAYS, type FindCategory } from "@/lib/briefing/finder/sources";
-import { formatIssueDate } from "@/lib/briefing/kst";
 import { CATEGORY_LABEL } from "@/lib/briefing/schema";
 
-type Row =
-  | { state: "empty" }
-  | { state: "working" }
-  | { state: "done"; paperId: string; headline: string | null; ready: boolean; detail?: string; reason?: string | null; url?: string | null }
-  | { state: "failed"; error: string; paperId?: string };
+type Found = { paperId: string; headline: string | null; ai: boolean; detail: string; reason: string | null; url: string | null };
+type Row = { working: boolean; error: string; found: Found[] };
 
-const EMPTY: Record<FindCategory, Row> = { internal: { state: "empty" }, surgery: { state: "empty" }, imaging: { state: "empty" }, emergency: { state: "empty" } };
+const empty = (): Record<FindCategory, Row> => ({
+  internal: { working: false, error: "", found: [] },
+  surgery: { working: false, error: "", found: [] },
+  imaging: { working: false, error: "", found: [] },
+  emergency: { working: false, error: "", found: [] },
+});
 
 /**
- * 논문 자동 찾기 — 날짜를 고르고 누르면 내과·외과·영상·응급 분야마다 최근 논문을 1건씩 찾아 카드로 만들어 그 날짜에 넣는다.
- * 분야마다 서버를 한 번씩 차례로 부른다(분야당 30초 안팎). 검수 없이 그날 08:30 발행이 예약된다.
+ * 검수할 논문 찾기 — 내과·외과·영상·응급 분야마다 최근 논문을 1건씩 찾아 카드로 만들어 **검수 대기**에 넣는다.
+ * 날짜는 정하지 않는다: 검수에서 승인하면 앱이 자리가 남은 가장 가까운 날에 넣는다(2026-11-30~).
+ * 분야마다 서버를 한 번씩 차례로 부른다(분야당 30초 안팎).
  */
 export function AutoFinder({
-  today,
-  defaultDate,
-  lockedDates,
+  pendingCount,
   disabled,
   onBusyChange,
   onChanged,
 }: {
-  today: string;
-  defaultDate: string;
-  lockedDates: string[];
+  /** 지금 검수 대기 건수 */
+  pendingCount: number;
   disabled: boolean;
   onBusyChange: (busy: boolean) => void;
   onChanged: () => Promise<void> | void;
 }) {
-  const [date, setDate] = useState<string | null>(null);
-  const target = date ?? defaultDate;
-  const [rows, setRows] = useState<Record<FindCategory, Row>>(EMPTY);
-  const [loadedFor, setLoadedFor] = useState<string | null>(null);
+  const [rows, setRows] = useState<Record<FindCategory, Row>>(empty);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-
-  // 고른 날짜에 이미 찾아 둔 분야 불러오기
-  useEffect(() => {
-    let active = true;
-    foundCategories(target)
-      .then((res) => {
-        if (!active) return;
-        const next: Record<FindCategory, Row> = { ...EMPTY };
-        if (res.ok) for (const f of res.data) if (f.category in next) next[f.category as FindCategory] = { state: "done", paperId: f.paperId, headline: f.headline, ready: f.ready };
-        setRows(next);
-        setLoadedFor(target);
-      })
-      .catch(() => {
-        if (active) setLoadedFor(target);
-      });
-    return () => {
-      active = false;
-    };
-  }, [target]);
-
-  const problem = target < today ? "지난 날짜예요." : lockedDates.includes(target) ? "이미 발행된 날짜예요. 다른 날짜를 골라 주세요." : "";
-  const missing = FIND_CATEGORIES.filter((c) => rows[c].state === "empty" || (rows[c].state === "failed" && !(rows[c] as { paperId?: string }).paperId));
+  /** 모자란 만큼 채우기 결과 (Aside 루틴이 읽는다) */
+  const [fillNote, setFillNote] = useState("");
   const working = busy || disabled;
+  const setRow = (c: FindCategory, patch: Partial<Row>) => setRows((r) => ({ ...r, [c]: { ...r[c], ...patch } }));
 
   const findOne = async (category: FindCategory, replaceId?: string) => {
-    setRows((r) => ({ ...r, [category]: { state: "working" } }));
+    setRow(category, { working: true, error: "" });
     try {
-      const res = await findBriefingPaper(target, category, replaceId ?? null);
+      const res = await findBriefingPaper(category, replaceId ?? null);
       if (!res.ok) {
-        setRows((r) => ({ ...r, [category]: { state: "failed", error: res.error, paperId: replaceId } }));
+        setRow(category, { working: false, error: res.error });
         return false;
       }
       const d = res.data;
-      setRows((r) => ({
-        ...r,
-        [category]: {
-          state: "done",
-          paperId: d.paper.id,
-          headline: d.paper.headline,
-          ready: d.ready,
-          detail: `${d.kind === "vet" ? "수의학" : "사람 의학"} · ${d.journal}`,
-          reason: d.reason,
-          url: d.paper.source_url,
-        },
-      }));
+      const item: Found = {
+        paperId: d.paper.id,
+        headline: d.paper.headline,
+        ai: d.ready,
+        detail: `${d.kind === "vet" ? "수의학" : "사람 의학"} · ${d.journal}`,
+        reason: d.reason,
+        url: d.paper.source_url,
+      };
+      setRows((r) => {
+        const list = replaceId ? r[category].found.map((f) => (f.paperId === replaceId ? item : f)) : [...r[category].found, item];
+        return { ...r, [category]: { working: false, error: "", found: list } };
+      });
       return true;
     } catch {
-      setRows((r) => ({ ...r, [category]: { state: "failed", error: "처리하지 못했어요. 다시 눌러 주세요.", paperId: replaceId } }));
+      setRow(category, { working: false, error: "처리하지 못했어요. 다시 눌러 주세요." });
       return false;
     }
   };
 
-  const runAll = async (list: { category: FindCategory; replaceId?: string }[]) => {
-    if (working || list.length === 0) return;
+  const run = async (list: { category: FindCategory; replaceId?: string }[]) => {
+    if (working || list.length === 0) return 0;
     setBusy(true);
     onBusyChange(true);
-    setError("");
+    let ok = 0;
     try {
-      for (const item of list) await findOne(item.category, item.replaceId);
+      for (const item of list) if (await findOne(item.category, item.replaceId)) ok++;
       await onChanged();
-    } catch {
-      setError("처리하지 못했어요. 잠시 뒤 다시 눌러 주세요.");
     } finally {
       setBusy(false);
       onBusyChange(false);
+    }
+    return ok;
+  };
+
+  const fill = async () => {
+    if (working) return;
+    setFillNote("");
+    try {
+      const res = await prefindCategories();
+      if (!res.ok) return setFillNote(res.error);
+      const { have, target, categories } = res.data;
+      if (categories.length === 0) return setFillNote(`이미 충분해요. 검수 대기 + 승인 예정 ${have}건 (목표 ${target}건)`);
+      setFillNote(`${categories.length}건 찾는 중… (지금 ${have}건, 목표 ${target}건)`);
+      const ok = await run(categories.map((category) => ({ category })));
+      setFillNote(`채우기 끝: ${ok}건을 검수 대기에 넣었어요${ok < categories.length ? ` (${categories.length - ok}건은 못 찾았어요)` : ""}.`);
+    } catch {
+      setFillNote("채우지 못했어요. 잠시 뒤 다시 눌러 주세요.");
     }
   };
 
   return (
     <section className="rounded-xl bg-card p-4 ring-1 ring-border lg:p-5">
       <h2 className="flex items-center gap-2 text-base font-bold">
-        <Search className="size-[18px] text-subtle-foreground" /> 논문 찾기
+        <Search className="size-[18px] text-subtle-foreground" /> 검수할 논문 찾기
       </h2>
       <p className="mt-1 text-[13px] text-muted-foreground">
-        내과·외과·영상·응급 분야마다 최근 {RECENT_DAYS}일 안에 나온 논문을 1건씩 찾아 한국어 카드로 요약해요. 수의학 논문을 먼저 찾고, 맞는 게 없을 때만 사람 의학 논문을 써요. 검수 없이 그날 08:30에 발행돼요.
+        분야마다 최근 {RECENT_DAYS}일 안에 나온 논문을 1건씩 찾아 한국어 카드로 요약해 <b className="text-foreground">검수 대기</b>에 넣어요. 수의학 논문을 먼저 찾고, 맞는 게 없을 때만 사람 의학 논문을 써요.
+        검수에서 승인한 것만 직원에게 나가요. 지금 검수 대기 <b className="tabular-nums text-foreground">{pendingCount}건</b>.
       </p>
-
-      <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
-        <label htmlFor="finder-date" className="text-[13px] font-semibold text-subtle-foreground">
-          발행 날짜
-        </label>
-        <input
-          id="finder-date"
-          type="date"
-          value={target}
-          min={today}
-          disabled={working}
-          onChange={(e) => setDate(e.target.value || null)}
-          className="h-10 rounded-lg border border-input bg-background px-3 text-[15px] font-semibold tabular-nums"
-        />
-        <span className={cn("text-[13px]", problem ? "font-semibold text-status-late" : "text-muted-foreground")}>{problem || `${formatIssueDate(target)} 08:30에 나가요.`}</span>
-        {date !== null && date !== defaultDate && (
-          <button type="button" className="text-[13px] font-semibold text-primary hover:underline" disabled={working} onClick={() => setDate(null)}>
-            다음 빈 날짜로
-          </button>
-        )}
-      </div>
 
       <ul className="mt-3 overflow-hidden rounded-xl ring-1 ring-border">
         {FIND_CATEGORIES.map((c, i) => {
-          const row = loadedFor === target ? rows[c] : ({ state: "empty" } as Row);
+          const row = rows[c];
           return (
             <li key={c} className={cn("flex items-start gap-3 px-3.5 py-3", i > 0 && "border-t border-border")}>
               <span className="mt-0.5 w-12 shrink-0 text-[13px] font-bold text-subtle-foreground">{CATEGORY_LABEL[c].ko.replace("·중환자", "")}</span>
-              <span className="min-w-0 flex-1">
-                {row.state === "empty" && <span className="text-[13px] text-muted-foreground">아직 없어요</span>}
-                {row.state === "working" && (
-                  <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-status-doing">
-                    <Loader2 className="size-4 animate-spin" /> 논문을 찾고 요약하는 중… (30초쯤 걸려요)
-                  </span>
-                )}
-                {row.state === "failed" && (
-                  <span className="inline-flex items-start gap-1.5 text-[13px] font-medium text-status-late">
-                    <CircleAlert className="mt-0.5 size-4 shrink-0" /> {row.error}
-                  </span>
-                )}
-                {row.state === "done" && (
-                  <>
-                    <span className="flex items-start gap-1.5 text-sm font-semibold">
-                      {row.ready ? <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-status-done" /> : <CircleAlert className="mt-0.5 size-4 shrink-0 text-status-ask" />}
-                      <span className="min-w-0">{row.headline ?? "(제목 없음)"}</span>
-                    </span>
-                    {row.detail && (
+              <span className="min-w-0 flex-1 space-y-2">
+                {row.found.length === 0 && !row.working && !row.error && <span className="text-[13px] text-muted-foreground">이번에 찾은 논문이 없어요</span>}
+                {row.found.map((f) => (
+                  <span key={f.paperId} className="flex items-start gap-2">
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-start gap-1.5 text-sm font-semibold">
+                        {f.ai ? <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-status-done" /> : <CircleAlert className="mt-0.5 size-4 shrink-0 text-status-ask" />}
+                        <span className="min-w-0">{f.headline ?? "(제목 없음)"}</span>
+                      </span>
                       <span className="mt-0.5 flex items-center gap-1 text-xs text-muted-foreground">
-                        {row.detail}
-                        {row.url && (
-                          <a href={row.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 font-semibold text-primary hover:underline">
+                        {f.detail}
+                        {f.url && (
+                          <a href={f.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 font-semibold text-primary hover:underline">
                             원문 <ExternalLink className="size-3" />
                           </a>
                         )}
                       </span>
-                    )}
-                    {row.reason && <span className="mt-0.5 block text-xs text-subtle-foreground">고른 이유: {row.reason}</span>}
-                    {!row.ready && <span className="mt-0.5 block text-xs font-medium text-status-ask">AI 없이 시험 모드로 만들어 발행되지 않아요(검수 전으로 남아요).</span>}
-                  </>
+                      {f.reason && <span className="mt-0.5 block text-xs text-subtle-foreground">고른 이유: {f.reason}</span>}
+                      {!f.ai && <span className="mt-0.5 block text-xs font-medium text-status-ask">AI 없이 초록 문장 그대로 만든 카드예요. 검수 때 고쳐서 승인해 주세요.</span>}
+                    </span>
+                    <Button variant="ghost" size="sm" className="h-8 shrink-0 gap-1 px-2 text-xs text-muted-foreground" disabled={working} onClick={() => run([{ category: c, replaceId: f.paperId }])}>
+                      <RefreshCw className="size-3.5" /> 다른 논문
+                    </Button>
+                  </span>
+                ))}
+                {row.working && (
+                  <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-status-doing">
+                    <Loader2 className="size-4 animate-spin" /> 논문을 찾고 요약하는 중… (30초쯤 걸려요)
+                  </span>
+                )}
+                {row.error && (
+                  <span className="inline-flex items-start gap-1.5 text-[13px] font-medium text-status-late">
+                    <CircleAlert className="mt-0.5 size-4 shrink-0" /> {row.error}
+                  </span>
                 )}
               </span>
-              {(row.state === "done" || row.state === "failed") && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-8 shrink-0 gap-1 px-2 text-xs text-muted-foreground"
-                  disabled={working || !!problem}
-                  onClick={() => runAll([{ category: c, replaceId: row.paperId }])}
-                >
-                  <RefreshCw className="size-3.5" /> {row.state === "done" ? "다른 논문" : "다시"}
-                </Button>
-              )}
+              <Button variant="ghost" size="sm" className="h-8 shrink-0 gap-1 px-2 text-xs" disabled={working} onClick={() => run([{ category: c }])}>
+                <Plus className="size-3.5" /> 1건
+              </Button>
             </li>
           );
         })}
       </ul>
 
-      {error && (
-        <p role="alert" className="mt-3 text-[13px] font-medium text-status-late">
-          {error}
-        </p>
-      )}
-
       <div className="mt-3 flex flex-wrap items-center gap-3">
-        <Button className="h-11 rounded-xl px-5 text-[15px] font-bold" disabled={working || !!problem || loadedFor !== target || missing.length === 0} onClick={() => runAll(missing.map((category) => ({ category })))}>
-          {busy ? <Loader2 className="size-5 animate-spin" /> : <Search className="size-5" />}
-          {busy ? "찾는 중…" : missing.length === FIND_CATEGORIES.length ? "4개 분야 논문 찾기" : missing.length > 0 ? `남은 ${missing.length}개 분야 찾기` : "모두 찾았어요"}
+        <Button className="h-11 rounded-xl px-5 text-[15px] font-bold" disabled={working} onClick={fill} aria-label="모자란 만큼 채우기">
+          {busy ? <Loader2 className="size-5 animate-spin" /> : <PackagePlus className="size-5" />}
+          모자란 만큼 채우기
+        </Button>
+        <Button variant="outline" className="h-11 rounded-xl px-4 text-[14px] font-semibold" disabled={working} onClick={() => run(FIND_CATEGORIES.map((category) => ({ category })))}>
+          {busy ? <Loader2 className="size-4 animate-spin" /> : <Search className="size-4" />}
+          4개 분야 1건씩
         </Button>
         <span className="text-[13px] text-muted-foreground">PubMed에 등록된 논문만 고르고, 출처는 PubMed 정보 그대로 적어요.</span>
       </div>
+      <p className="mt-2 text-[13px] text-muted-foreground">
+        모자란 만큼 채우기 = 검수 대기 + 승인 예정이 &quot;일주일치 + 2건&quot;이 되도록 적은 분야부터 찾아요(한 번에 최대 4건). Aside 루틴이 매일 아침 이 버튼을 눌러요.
+      </p>
+      {fillNote && (
+        <p role="status" data-fill-result className="mt-2 text-[13px] font-semibold text-status-doing">
+          {fillNote}
+        </p>
+      )}
     </section>
   );
 }

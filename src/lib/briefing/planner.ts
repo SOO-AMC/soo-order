@@ -1,13 +1,16 @@
-import { addDays, isPastPublishTime, scheduledAtFor } from "./kst";
+import { addDays, isPastPublishTime, kstDate, scheduledAtFor } from "./kst";
 import { QUEUE_DATE } from "./types";
 
 /**
  * 논문 브리핑 날짜 묶음 계산 (순수 함수 — DB·시각을 직접 보지 않는다).
  *
  * 모델:
- *  - 논문은 올릴 때 정한 날짜의 묶음에 들어간다. 한 번에 올린 논문들이 그날의 브리핑이다(날마다 건수가 달라도 된다).
- *  - 앱이 논문을 다른 날짜로 옮기지 않는다. 지워도 뒤 날짜의 논문을 당겨 채우지 않고, 발행하지 못하고 지난 날의 논문도 그 날짜에 그대로 있다.
- *    옮기는 것은 관리자가 시켰을 때뿐이다(moves).
+ *  - 날짜가 고정된 논문(pinned — 사람이 날짜에 둔 것, 기본)은 그 자리에 있다. 앱이 옮기지 않는다. 옮기는 것은 시켰을 때뿐(moves).
+ *    지워도 뒤 날짜의 고정 논문을 당겨 채우지 않고, 발행하지 못하고 지난 날의 고정 논문도 그 날짜에 그대로 있다.
+ *  - 날짜가 고정되지 않은 논문(자동으로 찾은 것, 2026-11-30~): 검수 전·뺀 것은 날짜 미정에 있고,
+ *    검수가 끝나면 검수한 순서대로 "자리가 남은 가장 가까운 날"에 들어간다 (capacity: 날짜별 건수, 없으면 하루 기본 건수).
+ *    매번 다시 채우므로 앞 날짜가 비면 당겨진다. 잠긴 날(발행됨·이미 보임)은 건너뛴다.
+ *    capacity 를 안 주면 예전처럼 아무것도 자동으로 옮기지 않는다.
  *  - 그날의 논문이 1건 이상이고 전부 카드가 있고 검수돼 있으면 08:30 발행을 예약한다. (최소 건수 없음)
  *    08:30이 이미 지난 날짜는 예약하지 않는다 — "지금 발행"으로만 내보낸다.
  *  - 날짜 미정 = 날짜가 QUEUE_DATE 인 묶음 하나. 날짜에서 뺀 논문이 머무는 곳이고, 절대 발행되지 않는다.
@@ -21,7 +24,16 @@ export type PlanPaper = {
   order: number;
   reviewed: boolean;
   hasCard: boolean;
+  /** 날짜 고정 (없으면 고정으로 본다) */
+  pinned?: boolean;
+  /** 검수한 시각 — 자동 배치 순서 */
+  reviewedAt?: string | null;
+  /** 검수에서 뺀 논문 (날짜 미정에 남고 발행되지 않는다) */
+  rejected?: boolean;
 };
+
+/** 자동 배치에 쓰는 하루 건수: 날짜별 지정(counts) → 없으면 perDay. 0 = 그날은 쉼. lockedDates(발행됨·이미 보임)는 건너뛴다 */
+export type PlanCapacity = { perDay: number; counts: Readonly<Record<string, number>>; lockedDates?: ReadonlySet<string> };
 
 export type PlanDay = {
   date: string;
@@ -46,8 +58,11 @@ export type Plan = {
   items: PlanItem[];
 };
 
-export function settlePlan(input: { papers: PlanPaper[]; now: Date; moves?: PlanMove[] }): Plan {
+export function settlePlan(input: { papers: PlanPaper[]; now: Date; moves?: PlanMove[]; capacity?: PlanCapacity }): Plan {
   const byId = new Map(input.papers.map((p) => [p.id, p]));
+  const moved = new Set((input.moves ?? []).map((m) => m.id));
+  // 자동 배치 대상 = 날짜 고정이 아니고 이번에 옮기라고 시키지 않은 논문 (capacity 가 있을 때만)
+  const floating = (p: PlanPaper) => !!input.capacity && p.pinned === false && !moved.has(p.id);
   const byDate = new Map<string, string[]>();
   for (const p of [...input.papers].sort((a, b) => (a.issueDate === b.issueDate ? a.order - b.order : a.issueDate < b.issueDate ? -1 : 1))) {
     const arr = byDate.get(p.issueDate) ?? [];
@@ -67,6 +82,8 @@ export function settlePlan(input: { papers: PlanPaper[]; now: Date; moves?: Plan
     byDate.set(m.date, target);
   }
 
+  if (input.capacity) placeFloating(byDate, input.papers.filter(floating), input.capacity, input.now);
+
   const days: PlanDay[] = [];
   const items: PlanItem[] = [];
   for (const date of [...byDate.keys()].sort()) {
@@ -82,6 +99,35 @@ export function settlePlan(input: { papers: PlanPaper[]; now: Date; moves?: Plan
     days.push({ date, paperIds: ids, status: blocked ? "draft" : "scheduled", scheduledAt: blocked ? null : scheduledAtFor(date), blocked });
   }
   return { days, queueIds: byDate.get(QUEUE_DATE) ?? [], items };
+}
+
+/** 자동 배치를 시작하는 날: 오늘 08:30 전이면 오늘, 지났으면 내일 */
+export function firstAutoDate(now: Date): string {
+  const today = kstDate(now);
+  return isPastPublishTime(today, now) ? addDays(today, 1) : today;
+}
+
+/** 날짜 고정이 아닌 논문을 다시 놓는다: 검수 전·뺀 것은 날짜 미정 맨 뒤, 검수 끝난 것은 검수한 순서대로 가장 가까운 빈자리 */
+function placeFloating(byDate: Map<string, string[]>, floats: PlanPaper[], cap: PlanCapacity, now: Date) {
+  if (floats.length === 0) return;
+  const ids = new Set(floats.map((p) => p.id));
+  for (const [date, list] of byDate) byDate.set(date, list.filter((id) => !ids.has(id)));
+
+  const ready = floats.filter((p) => p.reviewed && p.hasCard && !p.rejected);
+  const readyIds = new Set(ready.map((p) => p.id));
+  const waiting = floats.filter((p) => !readyIds.has(p.id));
+  byDate.set(QUEUE_DATE, [...(byDate.get(QUEUE_DATE) ?? []), ...waiting.map((p) => p.id)]);
+
+  ready.sort((a, b) => (a.reviewedAt ?? "").localeCompare(b.reviewedAt ?? "") || (a.issueDate === b.issueDate ? a.order - b.order : a.issueDate < b.issueDate ? -1 : 1));
+  let k = 0;
+  let date = firstAutoDate(now);
+  for (let guard = 0; guard < 3660 && k < ready.length; guard++, date = addDays(date, 1)) {
+    if (cap.lockedDates?.has(date)) continue;
+    const want = Math.max(0, cap.counts[date] ?? cap.perDay);
+    const list = byDate.get(date) ?? [];
+    while (list.length < want && k < ready.length) list.push(ready[k++].id);
+    byDate.set(date, list);
+  }
 }
 
 export type CurrentIssue = { date: string; status: "draft" | "scheduled"; scheduledAt: string | null };

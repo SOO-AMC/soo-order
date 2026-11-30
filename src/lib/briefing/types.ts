@@ -38,6 +38,11 @@ export interface BriefingPaper {
   review_status: ReviewStatus;
   reviewed_by: string | null;
   reviewed_at: string | null;
+  /** migrate-briefing-review.sql 이후: 날짜 고정(사람이 둔 날짜) / 검수에서 뺀 시각·사유 / 검수한 사람 이름(링크 검수자) */
+  date_pinned?: boolean;
+  rejected_at?: string | null;
+  review_note?: string | null;
+  reviewer_label?: string | null;
   created_by: string | null;
   created_at: string;
   updated_at: string;
@@ -62,11 +67,13 @@ export type PublishLimits = { min: number; max: number };
 export const LEGACY_LIMITS: PublishLimits = { min: MIN_PAPERS, max: MAX_PAPERS };
 
 /**
- * 올리기 설정 (briefing_settings). perDay = 올리기 화면에 처음 열어 두는 논문 칸 수(기본 3).
- * 그날 몇 건이 나갈지는 그날 올린 논문 수가 정한다 — 이 값은 기본 칸 수일 뿐이다. (표의 min_papers 칸은 쓰지 않는다)
+ * 설정 (briefing_settings). perDay = 하루 기본 건수(2026-11-30 사용자 결정: 1건).
+ *  - 검수가 끝난 자동 찾기 논문을 날짜마다 몇 건씩 넣을지 (날짜별 건수 planned_count 가 있으면 그것)
+ *  - 올리기 화면에 처음 열어 두는 논문 칸 수
+ * (표의 min_papers 칸은 쓰지 않는다)
  */
 export type PlanSettings = { perDay: number };
-export const DEFAULT_PLAN_SETTINGS: PlanSettings = { perDay: 3 };
+export const DEFAULT_PLAN_SETTINGS: PlanSettings = { perDay: 1 };
 export const PER_DAY_RANGE = { min: 1, max: 6 } as const;
 /** 날짜 묶음 방식의 발행 조건: 1건 이상이면 되고(최소 건수 없음), 하루 6건까지 */
 export const PLAN_LIMITS: PublishLimits = { min: 1, max: PER_DAY_RANGE.max };

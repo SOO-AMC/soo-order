@@ -17,7 +17,8 @@ import { PER_DAY_RANGE, QUEUE_DATE, type BriefingIssue, type BriefingPaper, type
  *
  * 흐름: 날짜를 정하고(기본은 다음 빈 날짜) 논문 칸마다 요약을 붙여넣어 올린다(uploadPapers)
  *       → 카드를 만든다(기존 generatePaperCard) → 넘기면서 검수한다 → 그날 논문이 전부 검수되면 앱이 08:30 발행을 예약한다(syncPlan).
- * 한 번에 올린 논문들이 그날의 브리핑이다. 앱이 논문을 다른 날짜로 옮기지 않는다 — 옮기는 것은 movePaper 로 시켰을 때뿐.
+ * 한 번에 올린 논문들이 그날의 브리핑이다(날짜 고정). 날짜 고정 논문은 앱이 옮기지 않는다 — 옮기는 것은 movePaper 로 시켰을 때뿐.
+ * 자동으로 찾은 논문(날짜 고정 아님)은 검수 뒤 앱이 빈 날짜에 넣는다(planner.ts, briefing-review-actions.ts).
  *
  * supabase/migrate-briefing-planner.sql 을 실행해야 동작한다 — 실행 전에는 fetchPlanner 가 ready=false 를 돌려주고
  * 관리 화면은 예전 목록을 보여 준다.
@@ -80,7 +81,7 @@ export type PlannerData = {
   syncError: "locked" | "failed" | null;
 };
 
-type LiteRow = { id: string; issue_id: string; display_order: number; headline: string | null; review_status: string; raw_text_hash: string | null; doi: string | null; has: unknown; sdoi: string | null };
+type LiteRow = { id: string; issue_id: string; display_order: number; headline: string | null; review_status: string; raw_text_hash: string | null; doi: string | null; rejected_at: string | null; has: unknown; sdoi: string | null };
 
 /** 관리 첫 화면에 필요한 것 전부. 열 때마다 날짜별 예약 상태를 먼저 맞춘다(08:30이 지난 예약 등). */
 export async function fetchPlanner(): Promise<PlannerData> {
@@ -123,10 +124,11 @@ export async function fetchPlanner(): Promise<PlannerData> {
   const [liteRes, pendingRes] = await Promise.all([
     supabase
       .from("briefing_papers")
-      .select("id, issue_id, display_order, headline, review_status, raw_text_hash, doi, has:card_content->schemaVersion, sdoi:card_content->source->>doi")
+      .select("id, issue_id, display_order, headline, review_status, raw_text_hash, doi, rejected_at, has:card_content->schemaVersion, sdoi:card_content->source->>doi")
       .order("created_at", { ascending: false })
       .limit(1000),
-    openIds.length > 0 ? supabase.from("briefing_papers").select(PAPER_COLS).in("issue_id", openIds).eq("review_status", "draft") : Promise.resolve({ data: [], error: null }),
+    // 검수에서 뺀 논문(rejected_at)은 검수 대기가 아니다
+    openIds.length > 0 ? supabase.from("briefing_papers").select(PAPER_COLS).in("issue_id", openIds).eq("review_status", "draft").is("rejected_at", null) : Promise.resolve({ data: [], error: null }),
   ]);
   if (liteRes.error || pendingRes.error) throw new Error("briefing-planner: papers");
   const lite = (liteRes.data as unknown as LiteRow[] | null) ?? [];
@@ -147,7 +149,7 @@ export async function fetchPlanner(): Promise<PlannerData> {
   for (const issue of issues) {
     const papers = byIssue.get(issue.id) ?? [];
     if (issue.issue_date === QUEUE_DATE) {
-      undated = papers.map(rowOf);
+      undated = papers.filter((p) => !p.rejected_at).map(rowOf);
       continue;
     }
     if (isIssueVisible(issue, now)) {
@@ -300,6 +302,8 @@ export async function movePaper(paperId: string, issueDate: string, index?: numb
     }
   }
 
+  // 관리자가 옮긴 논문은 그 자리에 고정한다 (자동 배치가 다시 옮기지 않게)
+  await supabase.from("briefing_papers").update({ date_pinned: true }).eq("id", paperId);
   const res = await syncPlan(supabase, { moves: [{ id: paperId, date: issueDate, index: typeof index === "number" && Number.isFinite(index) ? index : undefined }] });
   if (!res.ready) return { ok: false, error: NOT_READY };
   if (res.error === "locked") return { ok: false, error: "그사이 발행된 날짜가 있어요. 화면을 새로 고쳐 주세요." };
@@ -310,7 +314,7 @@ export async function movePaper(paperId: string, issueDate: string, index?: numb
   return { ok: true, data: { id: paperId, issueDate } };
 }
 
-/** 올리기 화면에 처음 열어 두는 논문 칸 수 (기본 3). 그날 몇 건이 나갈지는 올린 논문 수가 정한다. */
+/** 하루 기본 건수 (기본 1) — 검수한 논문을 날마다 몇 건씩 넣을지 + 올리기 화면의 처음 칸 수. 날짜별 건수는 검수 화면에서 */
 export async function savePlanSettings(input: { perDay: number }): Promise<PlannerResult<PlanSettings>> {
   const { supabase, userId, userName } = await requireAdmin();
   const perDay = Math.floor(Number(input?.perDay));
@@ -325,7 +329,7 @@ export async function savePlanSettings(input: { perDay: number }): Promise<Plann
     .select("papers_per_day")
     .maybeSingle();
   if (error || !data) return { ok: false, error: "설정을 저장하지 못했어요." };
-  logActivity({ userId, userName, category: "briefing", action: "plan_settings", description: `공부합시다 기본 칸 수를 ${perDay}건으로 변경` });
+  logActivity({ userId, userName, category: "briefing", action: "plan_settings", description: `공부합시다 하루 기본 건수를 ${perDay}건으로 변경` });
   touch();
   revalidatePath("/briefing/admin/settings");
   return { ok: true, data: { perDay } };

@@ -53,6 +53,8 @@ export async function middleware(request: NextRequest) {
   // 서버가 발행된 논문만 골라 보여 준다(lib/briefing/public-reader.ts). "/blood" 같은 다른 주소와 겹치지 않게 정확히 비교한다.
   const path = request.nextUrl.pathname;
   if (path === "/b" || path.startsWith("/b/")) return supabaseResponse;
+  // 공부합시다 검수 링크(/review/비밀값): 수오더 계정 없이 연다. 비밀값 확인은 서버 액션이 매번 한다(lib/briefing/review-access.ts).
+  if (path.startsWith("/review/")) return supabaseResponse;
 
   const publicPaths = ["/login"];
   const isPublicPath = publicPaths.some((path) =>
