@@ -25,7 +25,7 @@ export type FinderResult<T> = { ok: true; data: T } | { ok: false; error: string
 export type FoundPaper = QueueFindOk;
 
 /**
- * 모자란 만큼 채우기: "검수 대기 + 승인했고 안 나간 것"이 7일 × 하루 건수 + 2 보다 적으면 모자란 만큼(최대 4건), 적은 분야부터.
+ * 모자란 만큼 채우기: "검수 대기 + 승인했고 안 나간 것"이 7일 × 하루 건수보다 적으면 모자란 만큼, 적은 분야부터(auto-stock.ts).
  * 찾지는 않고 어느 분야를 몇 번 찾을지만 돌려준다 — 화면이 분야마다 findBriefingPaper 를 차례로 부른다(한 번의 호출이 길어지지 않게).
  */
 export async function prefindCategories(): Promise<FinderResult<{ have: number; target: number; categories: FindCategory[] }>> {

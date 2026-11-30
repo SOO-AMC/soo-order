@@ -135,7 +135,7 @@ function RoundingBrief({ card }: { card: PaperCardContent }) {
   );
 }
 
-function CategoryChip({ card, className }: { card: PaperCardContent; className?: string }) {
+export function CategoryChip({ card, className }: { card: PaperCardContent; className?: string }) {
   const c = categoryText(card);
   return (
     <span className={cn("inline-flex items-center gap-[0.5em] rounded-full bg-[var(--bf-gold-100)] px-[0.9em] py-[0.35em] font-bold text-[var(--bf-ink)]", className)}>

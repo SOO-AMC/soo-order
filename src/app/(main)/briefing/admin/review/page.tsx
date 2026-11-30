@@ -17,7 +17,7 @@ export default async function BriefingAdminReviewPage() {
   return (
     <>
       <PageHeader title="공부합시다 검수" description="승인한 것만 나가요" leading={<BackButton fallbackHref="/briefing/admin" />} />
-      <div className="mx-auto max-w-md p-4 md:max-w-2xl lg:max-w-3xl lg:px-6">
+      <div className="mx-auto max-w-md p-4 md:max-w-2xl lg:max-w-6xl lg:px-6">
         <ReviewBoard token={null} />
       </div>
     </>

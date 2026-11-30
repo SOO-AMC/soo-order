@@ -18,8 +18,9 @@ export const metadata: Metadata = {
 
 export default async function ReviewLinkPage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
+  // data-wide: 공개 레이아웃이 이 화면만 넓게 쓴다(PC 2단)
   return (
-    <div>
+    <div data-wide>
       <h1 className="text-[22px] font-extrabold tracking-tight">공부합시다 검수</h1>
       <p className="mb-4 mt-1 text-[14px] text-[var(--bf-slate-500)]">승인한 논문만 직원에게 나가요. 날짜를 안 고르면 비어 있는 가장 가까운 날 08:30에 나가요.</p>
       <ReviewBoard token={token} />

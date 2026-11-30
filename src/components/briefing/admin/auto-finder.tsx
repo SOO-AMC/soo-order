@@ -70,13 +70,17 @@ export function AutoFinder({
     }
   };
 
-  const run = async (list: { category: FindCategory; replaceId?: string }[]) => {
+  const run = async (list: { category: FindCategory; replaceId?: string }[], onStep?: (done: number, ok: number) => void) => {
     if (working || list.length === 0) return 0;
     setBusy(true);
     onBusyChange(true);
     let ok = 0;
     try {
-      for (const item of list) if (await findOne(item.category, item.replaceId)) ok++;
+      let done = 0;
+      for (const item of list) {
+        if (await findOne(item.category, item.replaceId)) ok++;
+        onStep?.(++done, ok);
+      }
       await onChanged();
     } finally {
       setBusy(false);
@@ -94,7 +98,10 @@ export function AutoFinder({
       const { have, target, categories } = res.data;
       if (categories.length === 0) return setFillNote(`이미 충분해요. 검수 대기 + 승인 예정 ${have}건 (목표 ${target}건)`);
       setFillNote(`${categories.length}건 찾는 중… (지금 ${have}건, 목표 ${target}건)`);
-      const ok = await run(categories.map((category) => ({ category })));
+      const ok = await run(
+        categories.map((category) => ({ category })),
+        (done) => done < categories.length && setFillNote(`찾는 중… ${done}/${categories.length}건 (1건에 30초쯤, 끝나면 이 줄이 "채우기 끝"으로 바뀌어요)`)
+      );
       setFillNote(`채우기 끝: ${ok}건을 검수 대기에 넣었어요${ok < categories.length ? ` (${categories.length - ok}건은 못 찾았어요)` : ""}.`);
     } catch {
       setFillNote("채우지 못했어요. 잠시 뒤 다시 눌러 주세요.");
@@ -173,7 +180,7 @@ export function AutoFinder({
         <span className="text-[13px] text-muted-foreground">PubMed에 등록된 논문만 고르고, 출처는 PubMed 정보 그대로 적어요.</span>
       </div>
       <p className="mt-2 text-[13px] text-muted-foreground">
-        모자란 만큼 채우기 = 검수 대기 + 승인 예정이 &quot;일주일치 + 2건&quot;이 되도록 적은 분야부터 찾아요(한 번에 최대 4건). Aside 루틴이 매일 아침 이 버튼을 눌러요.
+        모자란 만큼 채우기 = 검수 대기 + 승인 예정이 &quot;일주일치&quot;(하루 1건이면 7건)가 되도록 적은 분야부터 고르게 찾아요. 1건에 30초쯤 걸려요. Aside 루틴이 월요일 아침 이 버튼을 눌러요.
       </p>
       {fillNote && (
         <p role="status" data-fill-result className="mt-2 text-[13px] font-semibold text-status-doing">

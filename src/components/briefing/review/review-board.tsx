@@ -7,6 +7,8 @@ import { Button } from "@/components/ui/button";
 import { PaperCard } from "@/components/briefing/paper-card";
 import { PaperDetail } from "@/components/briefing/paper-detail";
 import { CardEditDialog } from "@/components/briefing/admin/card-edit-dialog";
+import { EditableBriefCard, EditableBriefDetail } from "@/components/briefing/review/inline-card-editor";
+import { canInlineEdit, finalizeDraft, overLimits } from "@/lib/briefing/card-edit";
 import {
   approveReviewPaper,
   fetchReviewBoard,
@@ -21,7 +23,7 @@ import {
   type ScheduleItem,
 } from "@/lib/actions/briefing-review-actions";
 import { formatIssueDate } from "@/lib/briefing/kst";
-import { CATEGORY_LABEL, type CategoryKey, type PaperCardContent } from "@/lib/briefing/schema";
+import { CATEGORY_LABEL, parseCard, type CategoryKey, type PaperCardContent } from "@/lib/briefing/schema";
 import { PER_DAY_RANGE } from "@/lib/briefing/types";
 
 /** "2026.11.16 (월)" → "11.16 (월)" */
@@ -118,6 +120,12 @@ export function ReviewBoard({ token }: { token: string | null }) {
   const upcoming = board.days.filter((d) => !d.locked);
   const nextEmpty = upcoming.find((d) => d.date >= board.firstDate && d.count > 0 && d.papers.length < d.count);
 
+  /** 승인·빼기 뒤에는 다음 논문과 위쪽 안내 문구가 보이게 맨 위로 */
+  const toTop = (ok: boolean) => {
+    if (ok) window.scrollTo({ top: 0, behavior: "smooth" });
+    return ok;
+  };
+
   return (
     <div className="space-y-4">
       {/* 한 줄 상황 */}
@@ -173,13 +181,13 @@ export function ReviewBoard({ token }: { token: string | null }) {
             busy={busy}
             onPrev={() => setIdx((i) => Math.max(0, i - 1))}
             onNext={() => setIdx((i) => Math.min(pending.length - 1, i + 1))}
-            onApprove={(date) =>
-              act(`approve-${cur.id}`, () => approveReviewPaper(token, cur.id, date), (d) => (d.date ? `승인했어요. ${formatIssueDate(d.date)} 08:30에 나가요.` : "승인했어요. 비어 있는 날이 생기면 들어가요."))
+            onApprove={async (date) =>
+              toTop(await act(`approve-${cur.id}`, () => approveReviewPaper(token, cur.id, date), (d) => (d.date ? `승인했어요. ${formatIssueDate(d.date)} 08:30에 나가요.` : "승인했어요. 비어 있는 날이 생기면 들어가요.")))
             }
-            onReject={(note, replace) =>
-              act(`reject-${cur.id}`, () => rejectReviewPaper(token, cur.id, note, replace), (d) =>
+            onReject={async (note, replace) =>
+              toTop(await act(`reject-${cur.id}`, () => rejectReviewPaper(token, cur.id, note, replace), (d) =>
                 d.replacing ? "뺐어요. 같은 분야 새 후보를 찾고 있어요 — 1분쯤 뒤 화면을 새로 고치면 검수 대기에 들어와 있어요." : "뺐어요. \"뺀 논문\"에서 되살릴 수 있어요."
-              )
+              ))
             }
             onSaveCard={async (card) => {
               try {
@@ -271,127 +279,201 @@ function PendingView({
   const [note, setNote] = useState("");
   /** 빼면 같은 분야 새 후보 찾기 (자동으로 찾은 논문만) */
   const [replace, setReplace] = useState(true);
+  /** 한 문단형이 아닌 카드(직접 붙여넣은 논문 등)는 예전 고치기 창 */
   const [editOpen, setEditOpen] = useState(false);
   const [rawOpen, setRawOpen] = useState(false);
-  const working = !!busy;
+  /** 카드 위에서 바로 고치는 중인 글 (null = 고치는 중 아님) */
+  const [draft, setDraft] = useState<PaperCardContent | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [editError, setEditError] = useState("");
+  /** 고친 게 있는데 취소를 한 번 눌렀다 — 한 번 더 누르면 버린다 */
+  const [cancelArmed, setCancelArmed] = useState(false);
+  const editing = draft !== null;
+  const working = !!busy || editing;
   const card = paper.card;
+  const meta = [paper.sourceUrl ?? "", paper.doi ?? ""];
 
-  return (
-    <section className="space-y-3">
-      <div className="flex items-center gap-2">
-        <Button variant="outline" size="icon" className="size-9 rounded-lg" aria-label="앞 논문" disabled={index === 0 || working} onClick={onPrev}>
-          <ChevronLeft className="size-4" />
-        </Button>
-        <p className="flex-1 text-center text-sm font-semibold tabular-nums">
-          {index + 1} / {total}
-          {catLabel(paper.category) && <span className="ml-2 text-muted-foreground">{catLabel(paper.category)}</span>}
+  const startEdit = () => {
+    if (!card) return;
+    if (!canInlineEdit(card)) return setEditOpen(true);
+    setDraft(card);
+    setEditError("");
+    setCancelArmed(false);
+    setRawOpen(true);
+  };
+  const changeDraft = (next: PaperCardContent) => {
+    setDraft(next);
+    setCancelArmed(false);
+    setEditError("");
+  };
+  const dirty = !!draft && JSON.stringify(draft) !== JSON.stringify(card);
+  const overs = draft ? overLimits(draft) : [];
+  const saveDraft = async () => {
+    if (!draft || saving) return;
+    const parsed = parseCard(finalizeDraft(draft));
+    if (!parsed.ok) return setEditError(`형식이 맞지 않아요 (${parsed.error})`);
+    setSaving(true);
+    setEditError("");
+    const err = await onSaveCard(parsed.card);
+    setSaving(false);
+    if (err) setEditError(err);
+    else setDraft(null);
+  };
+  const cancelEdit = () => {
+    if (dirty && !cancelArmed) return setCancelArmed(true);
+    setDraft(null);
+    setCancelArmed(false);
+    setEditError("");
+  };
+
+  /** 고치는 중에는 승인 칸 대신 저장 · 취소 */
+  const editBar = (className: string) => (
+    <div className={cn("space-y-2 rounded-2xl bg-card p-3 ring-2 ring-primary/40", className)}>
+      <p className="flex items-center gap-1.5 text-[13px] font-semibold text-primary">
+        <Pencil className="size-3.5" /> 고치는 중 — 점선 칸을 눌러 바로 고쳐요
+      </p>
+      {(editError || overs.length > 0) && (
+        <p role="alert" className="text-[13px] font-medium text-status-late">
+          {editError || `너무 길어요: ${overs.join(", ")}`}
         </p>
-        <Button variant="outline" size="icon" className="size-9 rounded-lg" aria-label="다음 논문" disabled={index >= total - 1 || working} onClick={onNext}>
-          <ChevronRight className="size-4" />
+      )}
+      {cancelArmed && <p className="text-[13px] font-medium text-status-ask">고친 내용이 사라져요. 한 번 더 누르면 취소돼요.</p>}
+      <div className="grid grid-cols-[1fr_auto] gap-2">
+        <Button className="h-11 rounded-xl text-[16px] font-bold" disabled={saving || !dirty || overs.length > 0} onClick={saveDraft}>
+          {saving ? <Loader2 className="size-5 animate-spin" /> : <CheckCircle2 className="size-5" />} {dirty ? "저장" : "바뀐 곳 없음"}
+        </Button>
+        <Button variant="outline" className="h-11 rounded-xl px-4 font-semibold" disabled={saving} onClick={cancelEdit}>
+          {cancelArmed ? "버리고 닫기" : "취소"}
         </Button>
       </div>
+    </div>
+  );
 
-      {paper.ruleCard && (
-        <p className="rounded-xl bg-status-ask-bg px-4 py-2.5 text-[13px] font-medium text-status-ask">AI 없이 초록 문장 그대로 만든 카드예요. 카드를 고쳐서 승인하거나 빼 주세요.</p>
-      )}
-      {paper.warnings.length > 0 && (
-        <div className="rounded-xl bg-status-ask-bg px-4 py-2.5 text-[13px] text-status-ask">
-          <b className="font-bold">원문과 다를 수 있는 곳 {paper.warnings.length}군데</b>
-          <span className="mt-0.5 block">{paper.warnings.map((w) => `"${w.token}"`).join(", ")} — 원문에서 찾지 못했어요. 원문과 맞는지 봐 주세요.</span>
-        </div>
-      )}
-
-      {card ? (
-        <div className="space-y-3">
-          {/* 직원 휴대폰에 보이는 카드 */}
-          <PaperCard card={card} variant="mobile" className="mx-auto w-full max-w-[420px]" />
-          {/* 해설(임상적 의미·주의·출처) — 직원이 "해설 보기"에서 보는 내용 */}
-          <PaperDetail card={card} className="mx-auto max-w-[720px]" />
-        </div>
-      ) : (
-        <p className="rounded-xl bg-muted px-4 py-10 text-center text-sm text-muted-foreground">아직 카드가 없어요. 관리자에게 알려 주세요.</p>
-      )}
-
-      <div className="rounded-xl bg-card ring-1 ring-border">
-        <button type="button" aria-expanded={rawOpen} onClick={() => setRawOpen((o) => !o)} className="flex w-full items-center gap-2 px-4 py-3 text-left text-sm font-semibold">
-          <FileText className="size-4 text-subtle-foreground" /> 원문(초록) 보기
-          <ChevronRight className={cn("ml-auto size-4 text-muted-foreground transition-transform", rawOpen && "rotate-90")} />
-        </button>
-        {rawOpen && <p className="whitespace-pre-wrap border-t border-border px-4 py-3 text-[13px] leading-relaxed text-subtle-foreground">{paper.raw}</p>}
-      </div>
-
-      {/* 승인 · 고치기 · 빼기 — 휴대폰에서 엄지로 누르기 좋게 아래에 붙인다 */}
-      <div className="sticky bottom-3 z-10 space-y-2.5 rounded-2xl bg-card p-3.5 shadow-lg ring-1 ring-border">
-        <div className="flex flex-wrap items-center gap-2 text-[13px]">
-          <CalendarDays className="size-4 text-subtle-foreground" />
-          <span className="font-semibold text-subtle-foreground">나갈 날</span>
-          <select
-            aria-label="나갈 날"
-            value={date === null ? "auto" : "pick"}
+  /** 승인 · 고치기 · 빼기 — 휴대폰은 화면 아래에 붙이고(엄지로), PC 는 카드 밑에 둔다 */
+  const actionBar = (className: string) => (
+    <div className={cn("space-y-2 rounded-2xl bg-card p-3 ring-1 ring-border", className)}>
+      <div className="flex flex-wrap items-center gap-2 text-[13px]">
+        <CalendarDays className="size-4 text-subtle-foreground" />
+        <span className="font-semibold text-subtle-foreground">나갈 날</span>
+        <select
+          aria-label="나갈 날"
+          value={date === null ? "auto" : "pick"}
+          disabled={working}
+          onChange={(e) => setDate(e.target.value === "auto" ? null : (date ?? firstDate))}
+          className="h-8 min-w-0 rounded-lg border border-input bg-background px-2 text-[13px] font-semibold"
+        >
+          <option value="auto">자동 (가장 가까운 빈 날)</option>
+          <option value="pick">날짜 고르기</option>
+        </select>
+        {date !== null && (
+          <input
+            type="date"
+            aria-label="날짜"
+            value={date}
+            min={firstDate}
             disabled={working}
-            onChange={(e) => setDate(e.target.value === "auto" ? null : (date ?? firstDate))}
-            className="h-9 rounded-lg border border-input bg-background px-2 text-[13px] font-semibold"
-          >
-            <option value="auto">자동 (가장 가까운 빈 날)</option>
-            <option value="pick">날짜 고르기</option>
-          </select>
-          {date !== null && (
-            <input
-              type="date"
-              aria-label="날짜"
-              value={date}
-              min={firstDate}
-              disabled={working}
-              onChange={(e) => setDate(e.target.value || null)}
-              className="h-9 rounded-lg border border-input bg-background px-2 text-[13px] font-semibold tabular-nums"
-            />
-          )}
-        </div>
-
-        {rejecting ? (
-          <form
-            className="flex flex-wrap gap-2"
-            onSubmit={async (e) => {
-              e.preventDefault();
-              if (await onReject(note, paper.auto && replace)) setRejecting(false);
-            }}
-          >
-            <input
-              autoFocus
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              placeholder="뺀 이유 (선택) 예: 국내 진료와 거리가 멀어요"
-              aria-label="뺀 이유"
-              maxLength={300}
-              className="h-11 min-w-0 flex-1 rounded-xl border border-input bg-background px-3 text-[15px]"
-            />
-            <Button type="submit" variant="destructive" className="h-11 rounded-xl px-4 font-bold" disabled={working}>
-              {busy?.startsWith("reject") ? <Loader2 className="size-4 animate-spin" /> : "빼기"}
-            </Button>
-            <Button type="button" variant="ghost" className="h-11 rounded-xl px-3" onClick={() => setRejecting(false)} aria-label="빼기 취소">
-              <X className="size-4" />
-            </Button>
-            {paper.auto && (
-              <label className="flex w-full items-center gap-2 text-[13px] text-subtle-foreground">
-                <input type="checkbox" checked={replace} onChange={(e) => setReplace(e.target.checked)} className="size-4" />
-                같은 분야({catLabel(paper.category) ?? "같은 분야"}) 새 후보 찾아 넣기
-              </label>
-            )}
-          </form>
-        ) : (
-          <div className="grid grid-cols-[1fr_auto_auto] gap-2">
-            <Button className="h-12 rounded-xl text-[16px] font-bold" disabled={working || !card} onClick={() => onApprove(date)}>
-              {busy?.startsWith("approve") ? <Loader2 className="size-5 animate-spin" /> : <CheckCircle2 className="size-5" />} 승인
-            </Button>
-            <Button variant="outline" className="h-12 rounded-xl px-3.5 font-semibold" disabled={working || !card} onClick={() => setEditOpen(true)}>
-              <Pencil className="size-4" /> 고치기
-            </Button>
-            <Button variant="outline" className="h-12 rounded-xl px-3.5 font-semibold text-status-late" disabled={working} onClick={() => setRejecting(true)}>
-              <X className="size-4" /> 빼기
-            </Button>
-          </div>
+            onChange={(e) => setDate(e.target.value || null)}
+            className="h-8 rounded-lg border border-input bg-background px-2 text-[13px] font-semibold tabular-nums"
+          />
         )}
       </div>
+
+      {rejecting ? (
+        <form
+          className="flex flex-wrap gap-2"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (await onReject(note, paper.auto && replace)) setRejecting(false);
+          }}
+        >
+          <input
+            autoFocus
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder="뺀 이유 (선택)"
+            aria-label="뺀 이유"
+            maxLength={300}
+            className="h-11 min-w-0 flex-1 rounded-xl border border-input bg-background px-3 text-[15px]"
+          />
+          <Button type="submit" variant="destructive" className="h-11 rounded-xl px-4 font-bold" disabled={working}>
+            {busy?.startsWith("reject") ? <Loader2 className="size-4 animate-spin" /> : "빼기"}
+          </Button>
+          <Button type="button" variant="ghost" className="h-11 rounded-xl px-3" onClick={() => setRejecting(false)} aria-label="빼기 취소">
+            <X className="size-4" />
+          </Button>
+          {paper.auto && (
+            <label className="flex w-full items-center gap-2 text-[13px] text-subtle-foreground">
+              <input type="checkbox" checked={replace} onChange={(e) => setReplace(e.target.checked)} className="size-4" />
+              같은 분야({catLabel(paper.category) ?? "같은 분야"}) 새 후보 찾아 넣기
+            </label>
+          )}
+        </form>
+      ) : (
+        <div className="grid grid-cols-[1fr_auto_auto] gap-2">
+          <Button className="h-11 rounded-xl text-[16px] font-bold" disabled={working || !card} onClick={() => onApprove(date)}>
+            {busy?.startsWith("approve") ? <Loader2 className="size-5 animate-spin" /> : <CheckCircle2 className="size-5" />} 승인
+          </Button>
+          <Button variant="outline" className="h-11 rounded-xl px-3.5 font-semibold" disabled={working || !card} onClick={startEdit}>
+            <Pencil className="size-4" /> 고치기
+          </Button>
+          <Button variant="outline" className="h-11 rounded-xl px-3.5 font-semibold text-status-late" disabled={working} onClick={() => setRejecting(true)}>
+            <X className="size-4" /> 빼기
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+
+  return (
+    <section className="space-y-3 lg:grid lg:grid-cols-[400px_minmax(0,1fr)] lg:items-start lg:gap-6 lg:space-y-0">
+      {/* 왼쪽(PC): 승인 칸 + 직원 휴대폰에 보이는 카드 — 해설을 내려 읽는 동안 따라온다.
+          승인 칸을 카드 위에 둬야 낮은 노트북 화면에서도 늘 보인다. */}
+      <div className="space-y-3 lg:sticky lg:top-4">
+        <div className="flex items-center gap-2">
+          <Button variant="outline" size="icon" className="size-9 rounded-lg" aria-label="앞 논문" disabled={index === 0 || working} onClick={onPrev}>
+            <ChevronLeft className="size-4" />
+          </Button>
+          <p className="flex-1 text-center text-sm font-semibold tabular-nums">
+            {index + 1} / {total}
+            {catLabel(paper.category) && <span className="ml-2 text-muted-foreground">{catLabel(paper.category)}</span>}
+          </p>
+          <Button variant="outline" size="icon" className="size-9 rounded-lg" aria-label="다음 논문" disabled={index >= total - 1 || working} onClick={onNext}>
+            <ChevronRight className="size-4" />
+          </Button>
+        </div>
+
+        {paper.ruleCard && (
+          <p className="rounded-xl bg-status-ask-bg px-4 py-2.5 text-[13px] font-medium text-status-ask">AI 없이 초록 문장 그대로 만든 카드예요. 카드를 고쳐서 승인하거나 빼 주세요.</p>
+        )}
+        {paper.warnings.length > 0 && (
+          <div className="rounded-xl bg-status-ask-bg px-4 py-2.5 text-[13px] text-status-ask">
+            <b className="font-bold">원문과 다를 수 있는 곳 {paper.warnings.length}군데</b>
+            <span className="mt-0.5 block">{paper.warnings.map((w) => `"${w.token}"`).join(", ")} — 원문에서 찾지 못했어요. 원문과 맞는지 봐 주세요.</span>
+          </div>
+        )}
+        {editing ? editBar("hidden shadow-card lg:block") : actionBar("hidden shadow-card lg:block")}
+        {draft ? (
+          <EditableBriefCard draft={draft} onChange={changeDraft} raw={paper.raw} meta={meta} className="mx-auto w-full max-w-[420px]" />
+        ) : card ? (
+          <PaperCard card={card} variant="mobile" className="mx-auto w-full max-w-[420px]" />
+        ) : (
+          <p className="rounded-xl bg-muted px-4 py-10 text-center text-sm text-muted-foreground">아직 카드가 없어요. 관리자에게 알려 주세요.</p>
+        )}
+      </div>
+
+      {/* 오른쪽(PC): 해설(직원이 "해설 보기"에서 보는 내용) + 원문 */}
+      <div className="space-y-3">
+        {draft ? <EditableBriefDetail draft={draft} onChange={changeDraft} raw={paper.raw} meta={meta} className="w-full" /> : card && <PaperDetail card={card} className="w-full" />}
+        <div className="rounded-xl bg-card ring-1 ring-border">
+          <button type="button" aria-expanded={rawOpen} onClick={() => setRawOpen((o) => !o)} className="flex w-full items-center gap-2 px-4 py-3 text-left text-sm font-semibold">
+            <FileText className="size-4 text-subtle-foreground" /> 원문(초록) 보기
+            <ChevronRight className={cn("ml-auto size-4 text-muted-foreground transition-transform", rawOpen && "rotate-90")} />
+          </button>
+          {rawOpen && <p className="whitespace-pre-wrap border-t border-border px-4 py-3 text-[13px] leading-relaxed text-subtle-foreground">{paper.raw}</p>}
+        </div>
+      </div>
+
+      {editing ? editBar("sticky bottom-3 z-10 shadow-lg lg:hidden") : actionBar("sticky bottom-3 z-10 shadow-lg lg:hidden")}
 
       {card && editOpen && <CardEditDialog open={editOpen} onOpenChange={setEditOpen} card={card} rawText={paper.raw} onSave={onSaveCard} />}
     </section>
@@ -473,7 +555,7 @@ function DayRow({
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-[15px] font-bold tabular-nums">{shortDate(day.date)}</span>
         {day.date === today && <span className="text-xs font-semibold text-primary">오늘</span>}
-        <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-semibold", status.cls)}>{status.text}</span>
+        <span className={cn("rounded-full px-2 py-0.5 text-xs font-semibold", status.cls)}>{status.text}</span>
         {!day.locked && (
           <span className="ml-auto flex items-center gap-1">
             <Button variant="outline" size="icon" className="size-8 rounded-lg" aria-label={`${shortDate(day.date)} 건수 줄이기`} disabled={working || day.count <= 0} onClick={() => onCount(day.date, day.count - 1)}>

@@ -16,9 +16,9 @@ export const metadata: Metadata = {
 
 export default function PublicLayout({ children }: { children: React.ReactNode }) {
   return (
-    <div className="bf min-h-dvh bg-[#eef1f5] text-[var(--bf-ink)]">
+    <div className="group/pub bf min-h-dvh bg-[#eef1f5] text-[var(--bf-ink)]">
       <header className="bf-navy-surface">
-        <div className="mx-auto flex max-w-4xl items-center gap-3 px-4 py-3.5 lg:px-6">
+        <div className="mx-auto flex max-w-4xl items-center gap-3 px-4 py-3.5 lg:px-6 group-has-[[data-wide]]/pub:max-w-6xl">
           <Link href="/b" className="flex items-center gap-3">
             <Image src="/sooorder-brand/logo-horizontal-on-dark.webp" alt="수오더" width={1231} height={440} className="h-7 w-auto" priority />
             <span className="h-5 w-px bg-white/25" aria-hidden="true" />
@@ -26,7 +26,7 @@ export default function PublicLayout({ children }: { children: React.ReactNode }
           </Link>
         </div>
       </header>
-      <main className="mx-auto max-w-4xl px-4 pb-16 pt-5 lg:px-6">{children}</main>
+      <main className="mx-auto max-w-4xl px-4 pb-16 pt-5 lg:px-6 group-has-[[data-wide]]/pub:max-w-6xl">{children}</main>
     </div>
   );
 }
