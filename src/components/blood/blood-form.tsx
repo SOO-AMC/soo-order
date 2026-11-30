@@ -1,15 +1,21 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { Info } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { ANIMAL_TYPE_LABEL, type BloodType, type AnimalType, type BloodRecord } from "@/lib/types/blood";
+import { ANIMAL_TYPE_LABEL, type BloodType, type AnimalType, type BloodRecord, type BloodHospital } from "@/lib/types/blood";
+import { fetchBloodHospitals } from "@/lib/actions/blood-hospital-actions";
+import { isHubCase } from "@/lib/blood/hospital";
+import { BloodHospitalPicker } from "@/components/blood/blood-hospital-picker";
 
 export interface BloodFormData {
   type: BloodType;
   record_date: string;
   hospital_name: string;
+  /** 병원 목록에서 고른 병원 (목록이 준비 안 됐으면 null — DB 장치가 이름으로 찾아 붙인다) */
+  hospital_id: string | null;
   animal_type: AnimalType;
   blood_type: string;
   volume_ml: number;
@@ -77,6 +83,9 @@ export function BloodForm({ defaultValues, onSubmit }: BloodFormProps) {
   const [type, setType] = useState<BloodType>(defaultValues?.type ?? "received");
   const [recordDate, setRecordDate] = useState(defaultValues?.record_date ?? today);
   const [hospitalName, setHospitalName] = useState(defaultValues?.hospital_name ?? "");
+  const [hospitalId, setHospitalId] = useState<string | null>(defaultValues?.hospital_id ?? null);
+  /** null = 불러오는 중, "fallback" = 병원 목록이 아직 없음(SQL 실행 전) → 예전처럼 직접 쓰기 */
+  const [hospitals, setHospitals] = useState<BloodHospital[] | null | "fallback">(null);
   const [animalType, setAnimalType] = useState<AnimalType>(defaultValues?.animal_type ?? "dog");
   const [bloodType, setBloodType] = useState(defaultValues?.blood_type ?? "");
   const [volumeMl, setVolumeMl] = useState(defaultValues?.volume_ml ?? 0);
@@ -89,13 +98,29 @@ export function BloodForm({ defaultValues, onSubmit }: BloodFormProps) {
 
   const isEdit = !!defaultValues;
   const isReceived = type === "received";
+  const hospitalList = Array.isArray(hospitals) ? hospitals : [];
+  const pickedHospital = hospitalList.find((h) => h.id === hospitalId) ?? null;
+  const hubCase = isHubCase({ type, animal_type: animalType }, pickedHospital);
+
+  useEffect(() => {
+    let active = true;
+    fetchBloodHospitals()
+      .then((res) => {
+        if (!active) return;
+        setHospitals(res.ok ? res.data : "fallback");
+      })
+      .catch(() => active && setHospitals("fallback"));
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
 
     if (!hospitalName.trim()) {
-      setError("병원 이름을 써 주세요.");
+      setError(hospitals === "fallback" ? "병원 이름을 써 주세요." : "병원을 골라 주세요.");
       return;
     }
     if (!bloodType.trim()) {
@@ -113,6 +138,7 @@ export function BloodForm({ defaultValues, onSubmit }: BloodFormProps) {
         type,
         record_date: recordDate,
         hospital_name: hospitalName.trim(),
+        hospital_id: hospitalId,
         animal_type: animalType,
         blood_type: bloodType.trim(),
         volume_ml: volumeMl,
@@ -149,13 +175,30 @@ export function BloodForm({ defaultValues, onSubmit }: BloodFormProps) {
       </Question>
 
       <Question title={isReceived ? "어느 병원에서 받았나요?" : "어느 병원으로 보냈나요?"}>
-        <Input
-          id="hospital-name"
-          placeholder="병원 이름"
-          value={hospitalName}
-          onChange={(e) => setHospitalName(e.target.value)}
-          className="h-11 text-base"
-        />
+        {hospitals === "fallback" ? (
+          <Input
+            id="hospital-name"
+            placeholder="병원 이름"
+            value={hospitalName}
+            onChange={(e) => {
+              setHospitalName(e.target.value);
+              setHospitalId(null);
+            }}
+            className="h-11 text-base"
+          />
+        ) : (
+          <BloodHospitalPicker
+            id="hospital-name"
+            value={hospitalId}
+            label={pickedHospital?.name ?? hospitalName}
+            hospitals={hospitalList}
+            onPick={(h) => {
+              setHospitalId(h.id);
+              setHospitalName(h.name);
+            }}
+            onRegistered={(h) => setHospitals((cur) => (Array.isArray(cur) ? [...cur, h].sort((a, b) => a.name.localeCompare(b.name, "ko")) : cur))}
+          />
+        )}
         <div className="grid grid-cols-2 gap-3">
           <Field label={isReceived ? "받은 날" : "보낸 날"} htmlFor="record-date">
             <Input id="record-date" type="date" value={recordDate} onChange={(e) => setRecordDate(e.target.value)} className="h-11 tabular-nums" />
@@ -225,6 +268,15 @@ export function BloodForm({ defaultValues, onSubmit }: BloodFormProps) {
           <Input id="collection-date" type="date" value={collectionDate} onChange={(e) => setCollectionDate(e.target.value)} className="h-11 tabular-nums" />
         </Field>
       </Question>
+
+      {hubCase && (
+        <p className="flex items-start gap-2 bg-status-done-bg px-5 py-3.5 text-[14px] leading-relaxed text-status-done lg:rounded-xl">
+          <Info className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+          <span>
+            <b className="font-bold">강아지 혈액 거점병원</b>이라 거래명세서·금액은 챙기지 않아도 돼요. 관리자 확인만 하면 끝나요.
+          </span>
+        </p>
+      )}
 
       <Question title="더 적어 둘 것이 있나요?" hint="선택">
         <Input id="notes" placeholder="비고" value={notes} onChange={(e) => setNotes(e.target.value)} className="h-11 text-base" />

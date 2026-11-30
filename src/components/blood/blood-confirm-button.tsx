@@ -22,18 +22,22 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { logClientAction } from "@/app/(main)/log-action";
-import { SETTLEMENT_TYPE_LABEL, SETTLEMENT_TYPE_RECEIVED_ONLY, type BloodType, type SettlementType } from "@/lib/types/blood";
+import { SETTLEMENT_TYPE_LABEL, type BloodType, type SettlementType } from "@/lib/types/blood";
+import { settlementChoices } from "@/lib/blood/hospital";
 import { confirmBloodRecord } from "@/lib/actions/order-mutations";
 
 interface BloodConfirmButtonProps {
   recordId: string;
   hospitalName: string;
   recordType: BloodType;
+  /** 거점병원에서 받은 강아지 혈액 — "거점 (정산 없음)"이 미리 골라져 있다 */
+  hubCase?: boolean;
 }
 
-export function BloodConfirmButton({ recordId, hospitalName, recordType }: BloodConfirmButtonProps) {
+export function BloodConfirmButton({ recordId, hospitalName, recordType, hubCase = false }: BloodConfirmButtonProps) {
   const [open, setOpen] = useState(false);
-  const [settlementType, setSettlementType] = useState<SettlementType | "">("");
+  const [settlementType, setSettlementType] = useState<SettlementType | "">(hubCase ? "hub" : "");
+  const choices = settlementChoices({ type: recordType }, hubCase);
   const [isProcessing, setIsProcessing] = useState(false);
   const [error, setError] = useState("");
   const router = useRouter();
@@ -70,7 +74,9 @@ export function BloodConfirmButton({ recordId, hospitalName, recordType }: Blood
           <DialogHeader>
             <DialogTitle>확인 처리</DialogTitle>
             <DialogDescription>
-              결제 방식을 선택해주세요.
+              {hubCase
+                ? "강아지 혈액 거점병원에서 받은 혈액이라 거래명세서·금액은 챙기지 않아도 돼요."
+                : "결제 방식을 선택해주세요."}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
@@ -81,10 +87,8 @@ export function BloodConfirmButton({ recordId, hospitalName, recordType }: Blood
                   <SelectValue placeholder="결제 방식 선택" />
                 </SelectTrigger>
                 <SelectContent>
-                  {Object.entries(SETTLEMENT_TYPE_LABEL)
-                    .filter(([value]) => recordType === "received" || !SETTLEMENT_TYPE_RECEIVED_ONLY.includes(value as SettlementType))
-                    .map(([value, label]) => (
-                    <SelectItem key={value} value={value}>{label}</SelectItem>
+                  {choices.map((value) => (
+                    <SelectItem key={value} value={value}>{SETTLEMENT_TYPE_LABEL[value]}</SelectItem>
                   ))}
                 </SelectContent>
               </Select>

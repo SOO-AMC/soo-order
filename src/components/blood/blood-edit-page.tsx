@@ -24,6 +24,9 @@ export function BloodEditPage({ record }: BloodEditPageProps) {
         type: data.type,
         record_date: data.record_date,
         hospital_name: data.hospital_name,
+        // 다른 병원으로 바꾸면 예전에 적혀 있던 이름(hospital_name_raw)은 더 이상 이 기록의 것이 아니다
+        ...(data.hospital_id ? { hospital_id: data.hospital_id } : {}),
+        ...(data.hospital_id && data.hospital_id !== record.hospital_id ? { hospital_name_raw: null } : {}),
         animal_type: data.animal_type,
         blood_type: data.blood_type,
         volume_ml: data.volume_ml,

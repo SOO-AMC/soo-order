@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useCallback, useMemo, useRef, type ReactNode } from "react";
 import Link from "next/link";
-import { ChevronRight, Droplet, ExternalLink, Plus } from "lucide-react";
+import { Building2, ChevronRight, Droplet, ExternalLink, Plus } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -18,9 +18,14 @@ import type { AnimalType, BloodRecordWithCreator, BloodType, SettlementType } fr
 import { ANIMAL_TYPE_LABEL, SETTLEMENT_TYPE_LABEL } from "@/lib/types/blood";
 import type { RealtimePostgresChangesPayload } from "@supabase/supabase-js";
 import { applyRealtimeChange } from "@/lib/utils/realtime-list";
+import { useAuth } from "@/hooks/use-auth";
+import { HubBadge } from "@/components/blood/hub-badge";
+import { isHubCase, needsSettlement } from "@/lib/blood/hospital";
+import { selectWithHospital } from "@/lib/blood/select";
 
-const SELECT = "*, creator:profiles!created_by(full_name), confirmer:profiles!confirmed_by(full_name)";
-type ViewKey = "all" | "pending" | "confirmed";
+/** settle = 정산 챙길 것 (미확인 중 거점이 아닌 것 — 명세서·금액을 챙겨야 하는 건) */
+type ViewKey = "all" | "settle" | "pending" | "confirmed";
+const hubOf = (r: BloodRecordWithCreator) => isHubCase(r, r.hospital);
 
 /** 표 날짜: 올해면 "11. 14.", 아니면 "25. 11. 14." (record_date는 YYYY-MM-DD) */
 const shortDate = (d: string | null | undefined, thisYear: string) => {
@@ -56,9 +61,10 @@ export function BloodListPage({
   const [detailId, setDetailId] = useState<string | null>(null);
   const [thisYear] = useState(() => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Seoul" }).slice(0, 4));
   const supabase = createClient();
+  const { isAdmin } = useAuth();
 
   const fetchRecords = useCallback(async () => {
-    const { data, error } = await supabase.from("blood_records").select(SELECT).order("record_date", { ascending: false });
+    const { data, error } = await selectWithHospital<BloodRecordWithCreator[]>((sel) => supabase.from("blood_records").select(sel).order("record_date", { ascending: false }));
     if (error) {
       setError(error.message);
       setIsLoading(false);
@@ -77,7 +83,7 @@ export function BloodListPage({
       const next = await applyRealtimeChange<BloodRecordWithCreator>(recordsRef.current, payload, {
         matchesFilter: () => true,
         fetchOne: async (id) => {
-          const { data } = await supabase.from("blood_records").select(SELECT).eq("id", id).maybeSingle();
+          const { data } = await selectWithHospital<BloodRecordWithCreator>((sel) => supabase.from("blood_records").select(sel).eq("id", id).maybeSingle());
           return (data as BloodRecordWithCreator) ?? null;
         },
       });
@@ -119,6 +125,7 @@ export function BloodListPage({
   const viewCounts = useMemo(
     () => ({
       all: ofType.length,
+      settle: ofType.filter((r) => needsSettlement(r, r.hospital)).length,
       pending: ofType.filter((r) => r.status === "pending").length,
       confirmed: ofType.filter((r) => r.status === "confirmed").length,
     }),
@@ -127,7 +134,8 @@ export function BloodListPage({
 
   const visible = useMemo(() => {
     let list = ofType;
-    if (view !== "all") list = list.filter((r) => r.status === view);
+    if (view === "settle") list = list.filter((r) => needsSettlement(r, r.hospital));
+    else if (view !== "all") list = list.filter((r) => r.status === view);
     const q = query.trim().toLowerCase();
     if (q) {
       list = list.filter(
@@ -158,7 +166,7 @@ export function BloodListPage({
   };
 
   const personLabel = type === "received" ? "수령인" : "출고인";
-  const settlementOptions: SettlementType[] = type === "received" ? ["invoice", "transfer", "confirm_only"] : ["invoice", "transfer"];
+  const settlementOptions: SettlementType[] = type === "received" ? ["hub", "invoice", "transfer", "confirm_only"] : ["invoice", "transfer"];
 
   return (
     <>
@@ -167,11 +175,20 @@ export function BloodListPage({
         description={viewCounts.pending > 0 ? `미확인 ${viewCounts.pending}건` : undefined}
         leading={headerLeading}
         action={
-          <Button asChild className="h-9 rounded-lg px-3 text-[13px]">
-            <Link href="/blood/new">
-              <Plus className="size-4" /> 혈액 등록
-            </Link>
-          </Button>
+          <div className="flex items-center gap-1.5">
+            {isAdmin && (
+              <Button asChild variant="outline" className="h-9 rounded-lg px-3 text-[13px]">
+                <Link href="/blood/hospitals" aria-label="병원 관리">
+                  <Building2 className="size-4" /> <span className="hidden sm:inline">병원 관리</span>
+                </Link>
+              </Button>
+            )}
+            <Button asChild className="h-9 rounded-lg px-3 text-[13px]">
+              <Link href="/blood/new">
+                <Plus className="size-4" /> 혈액 등록
+              </Link>
+            </Button>
+          </div>
         }
         tabs={
           <UnderlineTabs<BloodType>
@@ -196,6 +213,7 @@ export function BloodListPage({
           onValueChange={setView}
           views={[
             { value: "all", label: "전체", count: viewCounts.all },
+            { value: "settle", label: "정산 챙길 것", count: viewCounts.settle },
             { value: "pending", label: "미확인", count: viewCounts.pending },
             { value: "confirmed", label: "확인완료", count: viewCounts.confirmed },
           ]}
@@ -269,7 +287,12 @@ export function BloodListPage({
                             <BloodStatusBadge status={r.status} />
                           </td>
                           <td className="whitespace-nowrap border-b border-border px-3 py-2.5 tabular-nums text-subtle-foreground">{shortDate(r.record_date, thisYear)}</td>
-                          <td className="truncate border-b border-border px-3 py-2.5 text-sm font-semibold">{r.hospital_name}</td>
+                          <td className="border-b border-border px-3 py-2.5">
+                            <span className="flex min-w-0 items-center gap-1.5">
+                              <span className="truncate text-sm font-semibold">{r.hospital_name}</span>
+                              {hubOf(r) && <HubBadge />}
+                            </span>
+                          </td>
                           <td className="truncate border-b border-border px-3 py-2.5">
                             {ANIMAL_TYPE_LABEL[r.animal_type]} <b className="font-semibold">{r.blood_type}</b>
                           </td>
@@ -303,6 +326,7 @@ export function BloodListPage({
                     <span className="min-w-0 flex-1">
                       <span className="flex min-w-0 items-center gap-2">
                         <span className="truncate text-[15px] font-semibold leading-snug">{r.hospital_name}</span>
+                        {hubOf(r) && <HubBadge />}
                         <span className="shrink-0 text-[13px] tabular-nums text-muted-foreground">{formatDate(r.record_date)}</span>
                       </span>
                       <span className="mt-1 flex min-w-0 items-center gap-1.5 text-[13px] text-muted-foreground">
@@ -365,7 +389,12 @@ function BloodDetail({
       onPrev={onPrev}
       onNext={onNext}
       title={r.hospital_name}
-      badge={<BloodStatusBadge status={r.status} />}
+      badge={
+        <span className="flex items-center gap-1.5">
+          <BloodStatusBadge status={r.status} />
+          {hubOf(r) && <HubBadge long />}
+        </span>
+      }
       footer={
         <Button asChild className="h-10 w-full rounded-lg lg:h-9">
           <Link href={`/blood/${r.id}`}>
@@ -390,7 +419,16 @@ function BloodDetail({
             },
             { label: "채혈일", value: formatDate(r.collection_date) },
             { label: isReceived ? "수령인" : "출고인", value: (isReceived ? r.receiver : r.shipper) || <span className="text-muted-foreground">없음</span> },
-            { label: "결제", value: r.settlement_type ? SETTLEMENT_TYPE_LABEL[r.settlement_type] : <span className="text-status-ask">아직 안 정함</span> },
+            {
+              label: "결제",
+              value: r.settlement_type ? (
+                SETTLEMENT_TYPE_LABEL[r.settlement_type]
+              ) : hubOf(r) ? (
+                <span className="text-status-done">거점 — 명세서·금액 없음 (확인만)</span>
+              ) : (
+                <span className="text-status-ask">아직 안 정함</span>
+              ),
+            },
             ...(r.notes ? [{ label: "비고", value: r.notes }] : []),
           ]}
         />

@@ -137,6 +137,11 @@ git push origin main  # 배포 (GitHub → Vercel 자동 배포)
   - 초과가 필요하면 **특별연차 부여**로 처리한다(관리자도 예외 없이 차단).
 - **`/schedule`** (전 직원): 월 근무표. 전체+팀별 탭(수의사/인턴수의사/간호/방사선사/매니저/행정), 일별/달력 뷰, A4 가로 1페이지 인쇄(mupdf), 관리자/팀관리자 배정 에디터·명단. **연차 연동**: 종일 연차→휴무 태그, 반차→근무칸 `(반)`(연차탭이 원천, schedule-compose.ts). 색: 술방=노랑·임상병리=분홍.
 
+## 혈액 대장 (`/blood`)
+- 목적은 기록 + **다른 병원과 명세서·금액을 주고받았는지 챙기기**. 병원은 손으로 적지 않고 병원 목록(`blood_hospitals`, `supabase/migrate-blood-hospitals.sql`)에서 고른다(`blood-hospital-picker.tsx`). 다른 이름(`blood_hospital_aliases`)으로도 찾아지고, DB 트리거가 저장 때 `hospital_name` 을 표준 이름으로 맞춘다(원래 글자는 `hospital_name_raw`). 이름 규칙은 앱 `bloodHospitalKey()`(`lib/blood/hospital.ts`) = DB `blood_hospital_key()`.
+- **거점 규칙은 `isHubCase()` 하나로만 판정**: 거점병원(`dog_hub`)에서 **받은 강아지** 혈액만 명세서·금액을 챙기지 않는다. 고양이 혈액은 거점이 없고, 거점병원으로 **보낸** 혈액은 정산한다(2026-11-27 사용자 확인). 그래도 확인 버튼은 관리자가 누른다 — 결제 방식 "거점 (정산 없음)"(`hub`)이 미리 골라져 있고, 서버(`confirmBloodRecord`)가 거점 건이 아니면 `hub` 를 거절한다. 목록의 "정산 챙길 것" = 미확인 중 거점이 아닌 것(`needsSettlement`).
+- 기록 조회는 `selectWithHospital()`(`lib/blood/select.ts`) — 병원 표가 없으면(SQL 실행 전) 예전 열로 다시 읽는다. 병원 관리(관리자)는 `/blood/hospitals`(거점 지정·이름 바꾸기·다른 이름·합치기, `blood-hospital-actions.ts`).
+
 ## 거래명세서 OCR (관리자)
 - **`/invoice-scan`**: 명세서 PDF/이미지 업로드 → Claude Vision(`@anthropic-ai/sdk`, `claude-sonnet-4-6`)으로 추출 → 미리보기(업체·품목·수량·단가 편집, 검수대기 자동 배분, **단가 불일치 갱신 기본 ON**) → 확정 시 검수완료/부분입고/단가갱신/신규품목·업체 등록 + `invoices`/`invoice_items` 기록.
   - 업로드 2모드: **단일 명세서**(1건) / **여러 명세서 묶음**(여러 파일 동시 또는 합본 PDF 자동분리 → **grouping 단계**: 업체별 카드(명세서별 페이지 썸네일·드래그/드롭다운 재지정·순서이동·인라인 업체등록·크게보기) → 큐 순차 처리). OCR multi는 명세서별 pageStart/pageEnd 추출 후 **페이지 범위 정규화**(첫=1, 끝=total, 갭은 앞 invoice가 흡수, 겹침은 축소) — Claude OCR이 페이지를 빠뜨려도 누락 없음.

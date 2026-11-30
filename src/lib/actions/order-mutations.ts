@@ -8,6 +8,8 @@ import {
   partialNotifications,
   type NotificationRow,
 } from "@/lib/utils/order-notify";
+import { isHubCase } from "@/lib/blood/hospital";
+import type { AnimalType, BloodType } from "@/lib/types/blood";
 
 type Db = Awaited<ReturnType<typeof requireAdmin>>["supabase"];
 
@@ -447,6 +449,20 @@ export async function confirmBloodRecord(
   settlementType: string,
 ) {
   const { supabase, userId } = await requireAdmin();
+
+  // "거점 (정산 없음)"은 거점병원에서 받은 강아지 혈액에만 (고양이 혈액·출고는 정산한다)
+  if (settlementType === "hub") {
+    const { data: rec } = await supabase
+      .from("blood_records")
+      .select("type, animal_type, hospital:blood_hospitals(dog_hub)")
+      .eq("id", recordId)
+      .maybeSingle();
+    const hospital = (rec?.hospital ?? null) as { dog_hub: boolean } | { dog_hub: boolean }[] | null;
+    const h = Array.isArray(hospital) ? hospital[0] : hospital;
+    if (!rec || !isHubCase(rec as { type: BloodType; animal_type: AnimalType }, h)) {
+      throw new Error("거점병원에서 받은 강아지 혈액만 '거점'으로 확인할 수 있어요.");
+    }
+  }
 
   const { error } = await supabase
     .from("blood_records")

@@ -26,7 +26,12 @@ id, vendor_id(FK→vendors), product_name, manufacturer, spec, unit_price, ingre
 id, name, mg, tab, quantity, notes, remarks, sort_order, created_at, updated_at
 
 ## blood_records
-id, type(received/sent), record_date, hospital_name, animal_type(dog/cat), blood_type, volume_ml, collection_date, receiver, shipper, status(pending/confirmed), settlement_type(invoice/transfer/confirm_only), confirmed_by, confirmed_at, created_by, created_at, updated_at, notes
+id, type(received/sent), record_date, hospital_name(표준 이름), `hospital_id`(→blood_hospitals), `hospital_name_raw`(원래 적힌 이름), animal_type(dog/cat), blood_type, volume_ml, collection_date, receiver, shipper, status(pending/confirmed), settlement_type(invoice/transfer/confirm_only/**hub**=거점·정산 없음), confirmed_by, confirmed_at, created_by, created_at, updated_at, notes
+
+## blood_hospitals / blood_hospital_aliases (`supabase/migrate-blood-hospitals.sql`)
+- `blood_hospitals`: id, name, name_key(생성 열, `blood_hospital_key()`), **dog_hub**(강아지 혈액 거점) — 직원 읽기·등록(거점 지정은 관리자만), 수정·삭제 관리자
+- `blood_hospital_aliases`: hospital_id, alias, alias_key(유니크) — 관리자만 쓰기
+- 트리거 `blood_records_hospital`: 저장 때 hospital_id 로 이름을 표준 이름으로 맞추고, 이름만 오면 찾아 붙이거나 새 병원을 만든다. RPC `rename_blood_hospital` · `merge_blood_hospitals`(관리자)
 
 ## activity_logs
 id, user_id, user_name, category(auth/order/dispatch/inspection/return/account/price/blood/leave), action, description, metadata(JSONB), created_at

@@ -35,7 +35,9 @@ paths:
 ## 혈액 대장
 - `blood-list-page.tsx`: 수령/출고 2탭 (forceMount)
 - `blood-form.tsx`: 등록/수정 공용
-- `blood-confirm-button.tsx`: 관리자 확인 (결제 방식 Select)
+- `blood-confirm-button.tsx`: 관리자 확인 (결제 방식 Select, 거점 건은 "거점 (정산 없음)" 미리 선택)
+- `blood-hospital-picker.tsx`: 병원 고르기(다른 이름 검색, 비슷한 병원 먼저 제안, 새 병원 등록) · `hub-badge.tsx`: "거점" 표시
+- `blood-hospitals-page.tsx`: 병원 관리(관리자, `/blood/hospitals`)
 
 ## 인사 — 연차 (`components/leave/`)
 - `leave-page.tsx`: 탭(연차종합/연차표/수정요청 + admin 로그·이력). 설정 시트 게이팅(팀관리자=본인팀 주기·잠금만)

@@ -22,6 +22,7 @@ export default function NewBloodPage() {
       type: data.type,
       record_date: data.record_date,
       hospital_name: data.hospital_name,
+      ...(data.hospital_id ? { hospital_id: data.hospital_id } : {}),
       animal_type: data.animal_type,
       blood_type: data.blood_type,
       volume_ml: data.volume_ml,
