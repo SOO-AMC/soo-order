@@ -16,6 +16,8 @@ import { useMediaQuery } from "@/hooks/use-media-query";
 import { useShortcuts } from "@/hooks/use-shortcuts";
 import { ListSkeleton, EmptyState } from "@/components/workspace/feedback";
 import { createClient } from "@/lib/supabase/client";
+import { getLastVendors } from "@/lib/orders/last-vendors";
+import { readScreenCache, screenKey, writeScreenCache } from "@/lib/utils/screen-cache";
 import { cn } from "@/lib/utils";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
@@ -81,16 +83,15 @@ function shiftDay(dayKST: string, n: number) {
   return toKSTDateString(new Date(new Date(`${dayKST}T12:00:00+09:00`).getTime() - n * 86400000).toISOString());
 }
 
+/** 기억해 둔 목록을 먼저 보여 줄 수 있는 시간 — 이보다 묵었으면 빈 틀에서 새로 읽는다 */
+const LIST_CACHE_MS = 5 * 60_000;
+
 export function OrderList({
   initialPriceData,
-  initialOrders,
-  initialLastVendors,
   headerAction,
   initialView,
 }: {
   initialPriceData?: PriceData;
-  initialOrders?: OrderWithRequester[];
-  initialLastVendors?: Record<string, string>;
   /** 상단바 오른쪽 버튼 (주문 등록) — 서버 페이지에서 넘긴다 */
   headerAction?: ReactNode;
   /** ?view= 로 들어온 보기 (처리할 일 → 긴급 등) */
@@ -113,8 +114,14 @@ export function OrderList({
   const addVendorOption = useCallback((v: VendorOption) => {
     setVendorOptions((prev) => (prev.some((x) => x.id === v.id) ? prev : [...prev, v].sort((a, b) => a.name.localeCompare(b.name, "ko"))));
   }, []);
-  const [orders, setOrders] = useState<OrderWithRequester[]>(initialOrders ?? []);
-  const [isLoading, setIsLoading] = useState(!initialOrders);
+  // 목록은 화면이 뜬 뒤 브라우저가 읽는다 (서버에서도 읽으면 같은 목록을 두 번 읽고, 그동안 화면 이동이 멈춘다).
+  // 조금 전에 본 목록이 있으면 먼저 보여 주고 뒤에서 새로 읽어 바꾼다.
+  const cacheKey = screenKey("orders-pending", currentUserId);
+  const [cachedOrders] = useState(() => readScreenCache<OrderWithRequester[]>(cacheKey, LIST_CACHE_MS));
+  const [orders, setOrders] = useState<OrderWithRequester[]>(cachedOrders ?? []);
+  const [isLoading, setIsLoading] = useState(!cachedOrders);
+  /** 이번에 새로 읽은 목록인가 — 기억해 둔 목록을 다시 기억에 넣으면 묵은 목록이 새것처럼 남는다 */
+  const freshRef = useRef(false);
   const [error, setError] = useState("");
   // 선택·업체 지정은 sessionStorage에 남는다. 서버 렌더와 달라지지 않도록 마운트 뒤에 복원한다.
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
@@ -129,10 +136,8 @@ export function OrderList({
   const restoredRef = useRef(false);
   const [copiedVendor, setCopiedVendor] = useState("");
   const [bulkSource, setBulkSource] = useState<"checkbox" | "vendor">("checkbox");
-  // 품목명(정규화) → 가장 최근에 발주했던 업체명 (서버 초기값. 세션 중 갱신 안 함 — 힌트 용도)
-  const [lastVendorByItem] = useState<Map<string, string>>(
-    () => new Map(Object.entries(initialLastVendors ?? {}))
-  );
+  // 품목명(정규화) → 가장 최근에 발주했던 업체명 (힌트. 화면이 뜬 뒤 따로 읽고 이 기기에 10분 기억한다)
+  const [lastVendorByItem, setLastVendorByItem] = useState<Map<string, string>>(() => new Map());
   // 보기·필터·묶음·상세
   const [view, setView] = useState<ViewKey>(() =>
     (["all", "novendor", "urgent", "photo", "mine"] as const).find((v) => v === initialView) ?? "all"
@@ -163,6 +168,8 @@ export function OrderList({
     }
 
     const fetched = (data as OrderWithRequester[]) ?? [];
+    freshRef.current = true;
+    setError("");
     setOrders(fetched);
 
     // 목록에 없는 선택 항목은 제거 (다른 사람이 발주했거나 삭제된 경우)
@@ -175,10 +182,23 @@ export function OrderList({
   }, []);
 
   const ordersRef = useRef(orders);
-  useEffect(() => { ordersRef.current = orders; }, [orders]);
-
-  // 마운트 뒤 sessionStorage에서 복원 (이미 발주됐거나 삭제된 항목은 제외)
   useEffect(() => {
+    ordersRef.current = orders;
+    if (freshRef.current) writeScreenCache(cacheKey, orders);
+  }, [orders, cacheKey]);
+
+  useEffect(() => {
+    let active = true;
+    getLastVendors(supabase)
+      .then((map) => { if (active) setLastVendorByItem(new Map(Object.entries(map))); })
+      .catch(() => {});
+    return () => { active = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // 첫 목록이 온 뒤 sessionStorage에서 복원 (이미 발주됐거나 삭제된 항목은 제외)
+  useEffect(() => {
+    if (isLoading || restoredRef.current) return;
     const t = setTimeout(() => {
       try {
         const valid = new Set(ordersRef.current.map((o) => o.id));
@@ -192,7 +212,7 @@ export function OrderList({
       restoredRef.current = true;
     }, 0);
     return () => clearTimeout(t);
-  }, []);
+  }, [isLoading]);
 
   // selectedIds가 바뀔 때마다 sessionStorage에 동기화 (복원 전에는 덮어쓰지 않음)
   useEffect(() => {

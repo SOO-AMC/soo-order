@@ -28,6 +28,7 @@ import { useCommentMarks } from "@/hooks/use-comment-marks";
 import { toKSTDateString } from "@/lib/utils/format";
 import { logClientAction } from "@/app/(main)/log-action";
 import { useAuth } from "@/hooks/use-auth";
+import { readScreenCache, screenKey, writeScreenCache } from "@/lib/utils/screen-cache";
 import type { OrderWithRequester } from "@/lib/types/order";
 import type { RealtimePostgresChangesPayload } from "@supabase/supabase-js";
 import { applyRealtimeChange, pruneSet } from "@/lib/utils/realtime-list";
@@ -163,24 +164,31 @@ const QtyCell = memo(function QtyCell({
   );
 });
 
+/** 기억해 둔 목록을 먼저 보여 줄 수 있는 시간 — 이보다 묵었으면 빈 틀에서 새로 읽는다 */
+const LIST_CACHE_MS = 5 * 60_000;
+
 export function InspectionList({
-  initialOrders,
   initialView,
 }: {
-  initialOrders?: OrderWithRequester[];
   /** ?view= 로 들어온 보기 (처리할 일 → 7일+ 입고 안 됨 등) */
   initialView?: string;
 }) {
-  const [orders, setOrders] = useState<OrderWithRequester[]>(initialOrders ?? []);
-  const [isLoading, setIsLoading] = useState(!initialOrders);
+  // 검수·품절 처리는 관리자만 할 수 있다(서버도 막는다). 직원에게는 목록만 보여 주고
+  // 누르면 실패만 하는 버튼·선택 상자·관리자끼리 보는 메모는 내보이지 않는다.
+  const { isAdmin, userId: currentUserId } = useAuth();
+  // 목록은 화면이 뜬 뒤 브라우저가 읽는다 (서버에서도 읽으면 같은 목록을 두 번 읽고, 그동안 화면 이동이 멈춘다).
+  // 조금 전에 본 목록이 있으면 먼저 보여 주고 뒤에서 새로 읽어 바꾼다.
+  const cacheKey = screenKey("orders-ordered", currentUserId);
+  const [cachedOrders] = useState(() => readScreenCache<OrderWithRequester[]>(cacheKey, LIST_CACHE_MS));
+  const [orders, setOrders] = useState<OrderWithRequester[]>(cachedOrders ?? []);
+  const [isLoading, setIsLoading] = useState(!cachedOrders);
+  /** 이번에 새로 읽은 목록인가 — 기억해 둔 목록을 다시 기억에 넣으면 묵은 목록이 새것처럼 남는다 */
+  const freshRef = useRef(false);
   const [error, setError] = useState("");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [inspectionNotes, setInspectionNotes] = useState<Record<string, string>>({});
   const [isProcessing, setIsProcessing] = useState(false);
   const [actionError, setActionError] = useState("");
-  // 검수·품절 처리는 관리자만 할 수 있다(서버도 막는다). 직원에게는 목록만 보여 주고
-  // 누르면 실패만 하는 버튼·선택 상자·관리자끼리 보는 메모는 내보이지 않는다.
-  const { isAdmin, userId: currentUserId } = useAuth();
   /** 여러 건 품절 처리 창 */
   const [oosOpen, setOosOpen] = useState(false);
   const [oosReason, setOosReason] = useState("");
@@ -203,7 +211,7 @@ export function InspectionList({
   const [todayKST] = useState(() => toKSTDateString(new Date().toISOString()));
   const [memos, setMemos] = useState<Record<string, string>>(() => {
     const m: Record<string, string> = {};
-    for (const o of initialOrders ?? []) m[o.id] = o.inspection_memo ?? "";
+    for (const o of cachedOrders ?? []) m[o.id] = o.inspection_memo ?? "";
     return m;
   });
   const dirtyMemos = useRef<Set<string>>(new Set());
@@ -224,6 +232,8 @@ export function InspectionList({
     }
 
     const fetched = (data as OrderWithRequester[]) ?? [];
+    freshRef.current = true;
+    setError("");
     setOrders(fetched);
     setMemos((prev) => {
       const next = { ...prev };
@@ -239,7 +249,10 @@ export function InspectionList({
   }, []);
 
   const ordersRef = useRef(orders);
-  useEffect(() => { ordersRef.current = orders; }, [orders]);
+  useEffect(() => {
+    ordersRef.current = orders;
+    if (freshRef.current) writeScreenCache(cacheKey, orders);
+  }, [orders, cacheKey]);
 
   const handleRealtime = useCallback(
     async (payload: RealtimePostgresChangesPayload<Record<string, unknown>>) => {

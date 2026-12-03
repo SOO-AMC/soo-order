@@ -10,6 +10,7 @@ import { QuickActionButton } from "@/components/workspace/command-palette";
 import { AskButton } from "@/components/assistant/assistant-panel";
 import { cn } from "@/lib/utils";
 import { createClient } from "@/lib/supabase/client";
+import { clearScreenCache } from "@/lib/utils/screen-cache";
 import { useTabCounts } from "@/hooks/use-tab-counts";
 import { useAuth } from "@/hooks/use-auth";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -55,6 +56,7 @@ export function AppSidebar() {
 
   const handleLogout = async () => {
     await supabase.auth.signOut();
+    clearScreenCache();
     router.replace("/login");
   };
 

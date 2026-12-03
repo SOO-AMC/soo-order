@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useState } from "react";
 import { BackButton } from "@/components/back-button";
-import { ListSkeleton, EmptyState } from "@/components/workspace/feedback";
+import { ListSkeleton, EmptyState, StaleNotice } from "@/components/workspace/feedback";
 import { PageHeader } from "@/components/page-header";
 import { UnderlineTabs } from "@/components/list-parts";
 import { ComparisonTable } from "./comparison-table";
@@ -10,7 +10,9 @@ import { AliasManagement } from "./alias-management";
 import { ItemCleanup } from "./item-cleanup";
 import { fetchPriceCompareData } from "@/lib/actions/price-compare-action";
 import { fetchLatestInvoicePrices } from "@/lib/actions/product-link-actions";
-import { shareInflight } from "@/lib/utils/inflight";
+import { useAuth } from "@/hooks/use-auth";
+import { useCachedLoad } from "@/hooks/use-cached-load";
+import { screenKey } from "@/lib/utils/screen-cache";
 import type {
   Vendor,
   VendorProduct,
@@ -27,32 +29,17 @@ interface PriceCompareData {
 
 type Tab = "compare" | "cleanup" | "aliases";
 
+const NO_INVOICE_PRICES: Record<string, { price: number; date: string }> = {};
+
 export function PriceComparePage() {
-  const [data, setData] = useState<PriceCompareData | null>(null);
-  const [error, setError] = useState("");
+  const { userId } = useAuth();
   const [tab, setTab] = useState<Tab>("compare");
+  // 조금 전에 본 가격표가 있으면 먼저 보여 주고 뒤에서 새로 읽어 바꾼다. loadData = 추가·수정 뒤에 다시 읽기(항상 새로).
+  // 서버 호출은 보낸 순서대로 하나씩 처리된다 → 표 데이터를 먼저 보내고(위에 쓴 것이 먼저 나간다),
+  // 명세서 단가(참고 표시)는 그 뒤에 보낸다. 반대로 두면 표가 명세서 단가를 기다리느라 1초쯤 늦게 뜬다.
+  const { data, error, stale, reload: loadData } = useCachedLoad<PriceCompareData>(screenKey("price-compare", userId), fetchPriceCompareData);
   /** 업체×품목별 최근 명세서 단가 — 표가 뜬 뒤에 따로 읽는다(없어도 표는 동작한다) */
-  const [invoicePrices, setInvoicePrices] = useState<Record<string, { price: number; date: string }>>({});
-
-  /** 추가·수정 뒤에 다시 읽기 (항상 새로 읽는다) */
-  const loadData = useCallback(() => {
-    fetchPriceCompareData()
-      .then(setData)
-      .catch((e) => setError(e.message));
-  }, []);
-
-  useEffect(() => {
-    let active = true;
-    // 서버 호출은 보낸 순서대로 하나씩 처리된다 → 표 데이터를 먼저 보내고, 명세서 단가(참고 표시)는 그 뒤에 보낸다.
-    // (반대로 보내면 표가 명세서 단가를 기다리느라 1초쯤 늦게 뜬다)
-    shareInflight("price-compare-data", fetchPriceCompareData)
-      .then((d) => { if (active) setData(d); })
-      .catch((e) => { if (active) setError(e.message); });
-    shareInflight("latest-invoice-prices", fetchLatestInvoicePrices)
-      .then((r) => { if (active) setInvoicePrices(r); })
-      .catch(() => {});
-    return () => { active = false; };
-  }, []);
+  const invoicePrices = useCachedLoad(screenKey("latest-invoice-prices", userId), fetchLatestInvoicePrices).data ?? NO_INVOICE_PRICES;
 
   return (
     <div className="mx-auto max-w-md md:max-w-2xl lg:max-w-full">
@@ -90,6 +77,7 @@ export function PriceComparePage() {
         </div>
       ) : (
         <div className="space-y-4 p-4 lg:px-6">
+          {stale && <StaleNotice />}
 
           {tab === "compare" ? (
             <ComparisonTable

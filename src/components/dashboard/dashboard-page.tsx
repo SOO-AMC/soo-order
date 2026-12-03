@@ -1,12 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Inbox } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/page-header";
 import { BackButton } from "@/components/back-button";
-import { Skeleton, EmptyState } from "@/components/workspace/feedback";
+import { Skeleton, EmptyState, StaleNotice } from "@/components/workspace/feedback";
 import { StatCards } from "./stat-cards";
 import { StatusDonut } from "./status-donut";
 import { RecentOrders } from "./recent-orders";
@@ -18,20 +17,15 @@ import { TopItemsChart } from "./top-items-chart";
 import { VendorStatusChart } from "./vendor-status-chart";
 import { ReturnAnalysisChart } from "./return-analysis-chart";
 import { fetchDashboardData } from "@/lib/actions/dashboard-action";
-import { shareInflight } from "@/lib/utils/inflight";
+import { useAuth } from "@/hooks/use-auth";
+import { useCachedLoad } from "@/hooks/use-cached-load";
+import { screenKey } from "@/lib/utils/screen-cache";
 import type { DashboardData } from "@/lib/types/dashboard";
 
-export function DashboardPage({ initialData }: { initialData?: DashboardData }) {
-  const [data, setData] = useState<DashboardData | null>(initialData ?? null);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    let active = true;
-    shareInflight("dashboard-data", fetchDashboardData)
-      .then((d) => { if (active) setData(d); })
-      .catch((e) => { if (active) setError(e.message); });
-    return () => { active = false; };
-  }, []);
+export function DashboardPage() {
+  const { userId } = useAuth();
+  // 조회가 여러 개라 1초 넘게 걸린다 → 조금 전에 본 대시보드를 먼저 보여 주고 뒤에서 새로 읽어 바꾼다
+  const { data, error, stale } = useCachedLoad<DashboardData>(screenKey("dashboard", userId), fetchDashboardData);
 
   return (
     <div className="mx-auto max-w-md md:max-w-2xl lg:max-w-[1400px]">
@@ -73,6 +67,7 @@ export function DashboardPage({ initialData }: { initialData?: DashboardData }) 
         </div>
       ) : (
         <div className="space-y-4 p-4 lg:px-6">
+          {stale && <StaleNotice />}
           <StatCards summary={data.summary} spend={data.spend} />
 
           <div className="grid gap-4 lg:grid-cols-3 lg:items-start [&>*]:min-w-0">

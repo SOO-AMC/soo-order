@@ -7,6 +7,15 @@ export function Skeleton({ className }: { className?: string }) {
   return <span aria-hidden="true" className={cn("block animate-pulse rounded-md bg-muted motion-reduce:animate-none", className)} />;
 }
 
+/** 새로 읽지 못해서 조금 전에 받은 자료를 보여 주는 중일 때 띄운다 (묵은 숫자를 조용히 보여 주지 않는다). */
+export function StaleNotice({ className }: { className?: string }) {
+  return (
+    <p role="status" className={cn("rounded-lg bg-muted px-3 py-2 text-[13px] font-medium text-status-ask", className)}>
+      최신 자료를 불러오지 못해 조금 전 자료를 보여 주고 있어요. 잠시 뒤 다시 열어 주세요.
+    </p>
+  );
+}
+
 /** 표·목록 로딩 틀: 행 N줄 (체크 · 품목 2줄 · 오른쪽 숫자). 스피너 대신 쓴다. */
 export function ListSkeleton({ rows = 8, className }: { rows?: number; className?: string }) {
   return (

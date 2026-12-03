@@ -37,13 +37,19 @@ export async function fetchDashboardData(): Promise<DashboardData> {
 
 async function loadDashboardData(supabase: Awaited<ReturnType<typeof requireAdmin>>["supabase"]): Promise<DashboardData> {
 
-  const { data: rpcData, error: rpcError } = await supabase.rpc("get_dashboard_stats");
+  // 기본 집계와 추가 지표를 같이 보낸다 (예전에는 기본 집계가 끝난 뒤에야 나머지를 시작해서 0.5초쯤 더 걸렸다)
+  const [{ data: rpcData, error: rpcError }, extras] = await Promise.all([supabase.rpc("get_dashboard_stats"), loadExtras(supabase)]);
   if (rpcError || !rpcData) {
     throw new Error(`Dashboard RPC failed: ${rpcError?.message ?? "no data"}`);
   }
   const core = transformRpcResponse(rpcData as Record<string, unknown>);
+  return extras ? { ...core, ...extras } : core;
+}
 
-  // 추가 인사이트 (계산 실패해도 코어는 반환)
+/** 추가 인사이트 (계산 실패해도 기본 집계는 보여 준다 → 실패하면 null) */
+async function loadExtras(
+  supabase: Awaited<ReturnType<typeof requireAdmin>>["supabase"],
+): Promise<Pick<DashboardData, "alerts" | "leadTime" | "spend" | "recentOrders"> | null> {
   try {
     const now = new Date();
     const leadTimeSince = new Date(now.getTime() - 130 * 86400000).toISOString();
@@ -71,7 +77,7 @@ async function loadDashboardData(supabase: Awaited<ReturnType<typeof requireAdmi
             .order("inspected_at")
             .order("id")
             .range(from, to),
-        { label: "검수 이력" },
+        { label: "검수 이력", ahead: 2 },
       ),
       fetchInvoiceLines(supabase, { start: spendSince }),
       supabase.from("vendors").select("id, name"),
@@ -97,9 +103,9 @@ async function loadDashboardData(supabase: Awaited<ReturnType<typeof requireAdmi
       createdAt: o.created_at,
     }));
 
-    return { ...core, alerts, leadTime, spend, recentOrders };
+    return { alerts, leadTime, spend, recentOrders };
   } catch (e) {
     console.error("[dashboard] 추가 지표 계산 실패", e);
-    return core;
+    return null;
   }
 }

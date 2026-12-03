@@ -53,14 +53,20 @@ export const getSessionProfile = cache(async () => {
   };
 });
 
-/** Server Action용: getUser()로 Auth 서버 검증 후 인증된 사용자 반환 */
+/**
+ * Server Action용: 로그인 토큰을 검증하고 인증된 사용자를 돌려준다.
+ *
+ * getClaims() 는 토큰의 서명과 만료를 이 서버에서 바로 확인한다(프로젝트의 공개 열쇠로, 열쇠는 잠깐 기억해 둔다).
+ * 예전의 getUser() 는 서버 호출마다 인증 서버를 한 번 더 오갔다(0.05~0.1초, 2026-12-03 속도 개선).
+ * 토큰이 옛 방식(대칭 열쇠)으로 서명돼 있으면 getClaims() 가 알아서 인증 서버에 물어본다 — 어느 쪽이든 검증된 사용자만 통과한다.
+ * (쿠키에 든 사용자 정보를 그대로 믿는 getSession() 으로 바꾸지 말 것 — 검증된 값이 아니다.)
+ */
 export async function requireUser() {
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) throw new Error("Unauthorized");
-  return { supabase, userId: user.id };
+  const { data, error } = await supabase.auth.getClaims();
+  const userId = data?.claims?.sub;
+  if (error || !userId) throw new Error("Unauthorized");
+  return { supabase, userId };
 }
 
 /** Server Action용: admin 권한까지 검증 */

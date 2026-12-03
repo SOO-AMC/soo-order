@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { ChevronRight, KeyRound, LogOut } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { clearScreenCache } from "@/lib/utils/screen-cache";
 import { useAuth } from "@/hooks/use-auth";
 import { useTabCounts } from "@/hooks/use-tab-counts";
 import { cn } from "@/lib/utils";
@@ -27,6 +28,7 @@ export function MorePage() {
   const handleLogout = async () => {
     logClientAction("auth", "logout", "로그아웃");
     await supabase.auth.signOut();
+    clearScreenCache();
     router.replace("/login");
   };
 

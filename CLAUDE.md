@@ -113,7 +113,7 @@ git push origin main  # 배포 (GitHub → Vercel 자동 배포)
 
 **성능·기능 핵심 마이그레이션**(미실행 시 런타임 오류 또는 성능 저하):
 - `migrate-orders-indexes.sql`: orders(10k+ 행) 인덱스 — `(status, created_at desc)`, `(created_at desc)`, item_name/vendor_name pg_trgm GIN, requester_id. tab-counts·리스트·조회탭 풀스캔 방지.
-- `migrate-latest-vendor-rpc.sql`: `latest_vendor_by_item()` RPC — 주문탭 "품목별 최근 업체" 힌트를 **jsonb 객체 1개로** 반환(PostgREST max-rows=1000 우회). orders/page.tsx가 호출하며 구버전(행 반환)·신버전(객체) 모두 처리.
+- `migrate-latest-vendor-rpc.sql`: `latest_vendor_by_item()` RPC — 주문탭 "품목별 최근 업체" 힌트를 **jsonb 객체 1개로** 반환(PostgREST max-rows=1000 우회). 브라우저가 직접 부른다(`lib/orders/last-vendors.ts`, 이 기기에 10분 기억). 구버전(행 반환)·신버전(객체) 모두 처리.
 - `migrate-app-settings.sql`: `app_settings`(key/value) — 관리자 > 앱 설정에서 바꾸는 값. 지금은 `login_video`(로그인 화면 유튜브 영상, 로그인 전에도 읽히도록 이 키만 공개). 미실행이면 로그인 화면은 기본 영상, 저장은 안내 오류.
 - `migrate-display-account.sql`: 세미나실 화면 계정(`role = display`) 차단 — public 모든 표에 restrictive 정책 `block_display_account`(+profiles 자기 행만, briefing 읽기만, storage). **표를 새로 만들면 다시 실행.**
 - `migrate-invoice-page-range.sql`: invoices에 `page_start`/`page_end` 추가. 안 돌리면 명세서 확정 INSERT가 "column does not exist"로 실패.
@@ -123,7 +123,7 @@ git push origin main  # 배포 (GitHub → Vercel 자동 배포)
 - `vendors.discount_rate`: 업체별 할인율(%). 추가/편집 시 할인전 가격 입력 → 할인율 적용 후 DB 저장
 - 엑셀 내보내기: 시트1(할인전 역산), 시트2(할인후 저장값) 2시트 구성
 - 엑셀 업로드: 할인전 가격 기준 → 할인율 적용 후 저장, 업로드 전 미리보기 제공
-- `vendor-price-popover.tsx`: 모듈 레벨 가격데이터 캐시 (TTL 10분) + **퍼지매칭 결과를 정규화 품목명 키로 모듈 캐시**(인스턴스 간 공유, data ref로 무효화). orders/page.tsx에서 서버 사이드 프리페치로 첫 로딩 제거
+- `vendor-price-popover.tsx`: 모듈 레벨 가격데이터 캐시 (TTL 10분) + **퍼지매칭 결과를 정규화 품목명 키로 모듈 캐시**(인스턴스 간 공유, data ref로 무효화). 관리자 주문 화면이 뜬 뒤 뒤에서 미리 받는다(`prefetchPriceData`)
 - 퍼지매칭(`src/lib/utils/item-match.ts`)은 **브랜드(이름) 토큰 0.8 + 용량·단위(스펙) 토큰 0.2 가중** — 용량 "150mg"만 겹친다는 이유로 다른 약(예: 알타민↔리리카) 매칭되는 false-positive 방지
 - 주문탭 `vendorSelections`(업체 선택)·`selectedIds`(체크박스)는 **sessionStorage 유지** (`order-vendor-selections`/`order-selected-ids`) — 상세 갔다 와도 안 풀림. 헤더+하단 액션바에 "업체 선택 해제" 버튼
 
@@ -197,9 +197,12 @@ git push origin main  # 배포 (GitHub → Vercel 자동 배포)
 - **응답 본문 스트리밍은 시작 보장 필요**: 무거운 처리(43초+) 동안 응답 헤더조차 안 나가면 어딘가에서 연결이 끊겨 브라우저는 `Failed to fetch` 표시. 위 form POST 패턴이 가장 안전. JSZip 스트리밍은 `streamFiles:true`로도 paused 상태에서 시작하니 `.resume()` 명시 호출 필요.
 
 - **운영 DB 는 Supabase 무료(NANO) 등급이고 3002·3001 개발 서버도 같은 DB 를 쓴다**: 조회 하나가 8초(제한 시간)를 넘으면 `canceling statement due to statement timeout` 으로 취소되고, 그동안 다른 조회까지 수 초씩 밀린다. 2026-11-15 새벽에 DB 가 연결을 못 받을 만큼 멈춰 프로젝트를 재시작했다. **코드를 고치는 동안에는 개발 서버를 꺼 둔다**(열린 탭이 자동으로 다시 불러오며 무거운 조회를 겹쳐 보낸다). 개발 모드는 effect 를 두 번 실행해서 화면을 열 때 보내는 조회가 두 번 나간다.
-- **화면을 열 때 같은 데이터를 두 번 읽지 말 것**: 서버 페이지에서 읽고(`initialData`) 화면이 뜬 뒤 또 읽으면 무거운 조회가 두 번 돌고, 서버에서 기다리는 동안 화면 이동이 멈춘다. 대시보드·내 현황은 화면이 뜬 뒤 한 번만 읽는다. 열 때 보내는 조회는 `shareInflight(key, fn)`(`lib/utils/inflight.ts`)로 감싸 겹치지 않게 한다.
-- **서버 호출(Server Action)은 브라우저 한 곳에서 보낸 순서대로 하나씩 처리된다**: 화면을 열 때 두 개를 보내면 뒤의 것은 앞의 것이 끝나야 시작한다. 화면에 꼭 필요한 것을 먼저 보낸다(가격 비교: 표 데이터 → 명세서 단가 순).
-- **`serverMemo(key, ttl, fn)`(`lib/utils/server-memo.ts`)**: 서버가 결과를 잠깐 기억해 재사용한다. 누가 불러도 같은 결과이고, 조금 묵어도 되고, 무거운 조회에만 쓴다. **권한 검사는 반드시 serverMemo 밖에서 먼저** 한다. 지금 쓰는 곳: 주문 화면의 품목별 최근 업체(5분), 가격 비교의 최근 명세서 단가(1분), 관리자 대시보드(30초). 방금 고친 값이 바로 보여야 하는 조회에는 쓰지 않는다.
+- **화면을 열 때 같은 데이터를 두 번 읽지 말 것**: 서버 페이지에서 읽고(`initialData`) 화면이 뜬 뒤 또 읽으면 무거운 조회가 두 번 돌고, 서버에서 기다리는 동안 화면 이동이 멈춘다. 대시보드·내 현황·주문·검수 목록은 화면이 뜬 뒤 한 번만 읽는다(2026-12-03: 주문·검수 페이지가 서버에서 목록을 읽던 것을 뺐다 — 화면 이동이 1~2초 멈췄다). 열 때 보내는 조회는 `shareInflight(key, fn)`(`lib/utils/inflight.ts`)로 감싸 겹치지 않게 한다.
+- **서버 호출(Server Action)은 브라우저 한 곳에서 보낸 순서대로 하나씩 처리된다**: 화면을 열 때 두 개를 보내면 뒤의 것은 앞의 것이 끝나야 시작한다. 화면에 꼭 필요한 것을 먼저 보낸다(가격 비교: 표 데이터 → 명세서 단가 순). 읽기만 하고 직원 누구나 볼 수 있는 자료는 서버 호출 대신 브라우저용 Supabase 로 직접 읽으면 줄을 서지 않는다(내 현황 `lib/orders/my-orders.ts`, 품목별 최근 업체).
+- **`serverMemo(key, ttl, fn)`(`lib/utils/server-memo.ts`)**: 서버가 결과를 잠깐 기억해 재사용한다. 누가 불러도 같은 결과이고, 조금 묵어도 되고, 무거운 조회에만 쓴다. **권한 검사는 반드시 serverMemo 밖에서 먼저** 한다. 지금 쓰는 곳: 가격 비교의 최근 명세서 단가(1분), 관리자 대시보드(30초). 방금 고친 값이 바로 보여야 하는 조회에는 쓰지 않는다. 서버가 쉬면(Vercel) 기억이 사라지므로 "다시 열 때 바로"는 아래 화면 기억이 맡는다.
+- **조금 전에 본 화면 먼저 보여 주기**(2026-12-03 속도 개선): `useCachedLoad(screenKey("이름", userId), load)`(`hooks/use-cached-load.ts`) — 기억해 둔 자료를 먼저 보여 주고 뒤에서 **항상** 새로 읽어 바꾼다. 관리자 대시보드·내 현황·가격 비교가 쓴다. 주문·검수 목록은 실시간 반영이 있어 `readScreenCache`/`writeScreenCache`(`lib/utils/screen-cache.ts`)를 직접 쓴다. 규칙: 메모리에만 둔다(가격·지출이 기기에 남지 않게, 로그아웃하면 `clearScreenCache()`) · 열쇠에 사용자 id · **새로 읽은 것만 기억에 넣는다**(기억해 둔 것을 다시 넣으면 묵은 자료가 새것처럼 남는다) · 새로 읽지 못하면 `StaleNotice` 로 알린다.
+- **여러 쪽 조회는 `fetchAllPages(…, { ahead: 2~3 })`** 로 첫 쪽 다음부터 몇 쪽씩 같이 읽는다(3,000줄을 네 번 오가던 것이 두 번). 순서를 고정하는 `.order("id")` 가 꼭 있어야 한다. 작은 DB 라 크게 잡지 않는다.
+- **서버 액션의 로그인 확인은 `getClaims()`**(`requireUser`, 2026-12-03): 토큰 서명·만료를 서버에서 바로 확인한다(프로젝트 토큰은 ES256). 예전 `getUser()` 는 호출마다 인증 서버를 오갔다. 쿠키의 사용자 정보를 그대로 믿는 `getSession()` 으로 바꾸지 말 것.
 - **주문 표를 검수일로 거르는 조회**는 `supabase/migrate-speed-indexes.sql`(orders(inspected_at, id) 인덱스)이 있어야 빠르다. id(무작위 값) 순으로 쪽을 나눠 읽으면 표 전체를 흩어 읽어 제한 시간에 걸린다 — 날짜로 거르는 조회는 그 날짜 순으로 읽는다.
 - **물어보기**(관리자 전용, `Ctrl J`): `components/assistant/assistant-panel.tsx` + `lib/actions/assistant-action.ts`(`requireAdmin`, 하루 100개 상한, 활동 로그 `assistant_ask`) + `lib/assistant/tools.ts`. AI 는 DB 를 직접 보지 않고 tools.ts 의 **읽기 전용 도구**만 부른다 — 쓰기 도구를 넣지 말 것. 도구 결과의 필드 이름·note 가 곧 AI 가 읽는 설명이라, 헷갈리는 이름(주문 날짜 vs 명세서 날짜)은 틀린 답으로 이어진다. 모델은 `ASSISTANT_MODEL`(비우면 claude-opus-5-5).
 

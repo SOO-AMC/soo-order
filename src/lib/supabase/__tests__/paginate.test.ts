@@ -27,6 +27,30 @@ describe("끝까지 읽기", () => {
     expect(t.calls).toHaveLength(2);
   });
 
+  it("여러 쪽을 한꺼번에 읽어도 순서와 줄 수가 같다", async () => {
+    const t = fakeTable(3207);
+    const all = await fetchAllPages<{ id: number }>(t.getPage, { ahead: 3 });
+    expect(all.map((r) => r.id)).toEqual(Array.from({ length: 3207 }, (_, i) => i));
+    // 첫 쪽 혼자 → 다음 세 쪽을 한꺼번에 (두 번 오가고 끝)
+    expect(t.calls).toEqual([[0, 999], [1000, 1999], [2000, 2999], [3000, 3999]]);
+
+    const one = fakeTable(420);
+    expect(await fetchAllPages(one.getPage, { ahead: 3 })).toHaveLength(420);
+    expect(one.calls).toHaveLength(1);
+
+    // 끝을 넘은 쪽은 빈 결과 — 줄이 겹치거나 빠지지 않는다
+    const two = fakeTable(2000);
+    expect(await fetchAllPages(two.getPage, { ahead: 2 })).toHaveLength(2000);
+    const big = fakeTable(5300);
+    expect((await fetchAllPages<{ id: number }>(big.getPage, { ahead: 2 })).at(-1)?.id).toBe(5299);
+  });
+
+  it("한꺼번에 읽다가 한 쪽이 실패해도 오류를 낸다", async () => {
+    const getPage = async (from: number) =>
+      from === 2000 ? { data: null, error: { message: "timeout" } } : { data: Array.from({ length: 1000 }, (_, i) => i), error: null };
+    await expect(fetchAllPages(getPage, { ahead: 3 })).rejects.toThrow("timeout");
+  });
+
   it("빈 결과", async () => {
     expect(await fetchAllPages(fakeTable(0).getPage)).toEqual([]);
   });

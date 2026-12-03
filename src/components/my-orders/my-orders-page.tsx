@@ -1,39 +1,38 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import Link from "next/link";
 import { ChevronRight, CircleX, Plus } from "lucide-react";
-import { acknowledgeOutOfStock, fetchMyOrdersStatus, type MyOrdersData } from "@/lib/actions/my-orders-action";
+import { acknowledgeOutOfStock } from "@/lib/actions/my-orders-action";
+import { readMyOrders, type MyOrdersData } from "@/lib/orders/my-orders";
+import { createClient } from "@/lib/supabase/client";
+import { useCachedLoad } from "@/hooks/use-cached-load";
+import { screenKey } from "@/lib/utils/screen-cache";
 import { useAuth } from "@/hooks/use-auth";
 import { NotificationBell } from "@/components/notification-bell";
 import { PageHeader } from "@/components/page-header";
-import { EmptyState, ListSkeleton, Skeleton } from "@/components/workspace/feedback";
+import { EmptyState, ListSkeleton, Skeleton, StaleNotice } from "@/components/workspace/feedback";
 import { Button } from "@/components/ui/button";
 import { StatusSummary, SUMMARY_TILES, type SummaryKey } from "./status-summary";
 import { ActiveOrderList } from "./active-order-list";
 import { RecentCompleted } from "./recent-completed";
 import { formatTimeAgo } from "./time-ago";
 import { TodayBriefingCard } from "@/components/briefing/reader/today-briefing-card";
-import { shareInflight } from "@/lib/utils/inflight";
 
 /**
  * 내 현황 (일반 직원 모바일 첫 탭, 디자인 시스템 "모바일 · 일반 직원").
  * 한 줄 요약 → 확인이 필요해요(품절 대체품) → 단계별 건수 → 진행 중 → 최근 완료. 모바일은 아래에 큰 "주문하기".
  */
-export function MyOrdersPage({ initialData }: { initialData?: MyOrdersData }) {
-  const { userName } = useAuth();
-  const [data, setData] = useState<MyOrdersData | null>(initialData ?? null);
-  const [loading, setLoading] = useState(!initialData);
+export function MyOrdersPage() {
+  const { userName, userId } = useAuth();
+  // 브라우저가 직접 읽는다 — 서버 호출은 한 번에 하나씩 처리돼서 오늘의 공부합시다 카드 뒤에 줄을 섰었다.
+  // 조금 전에 본 현황이 있으면 먼저 보여 주고 뒤에서 새로 읽어 바꾼다.
+  const load = useCallback((): Promise<MyOrdersData> => {
+    if (!userId) return Promise.reject(new Error("로그인이 필요해요"));
+    return readMyOrders(createClient(), userId);
+  }, [userId]);
+  const { data, loading, stale, mutate } = useCachedLoad<MyOrdersData>(screenKey("my-orders", userId), load);
   const [filter, setFilter] = useState<SummaryKey | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    shareInflight("my-orders-status", fetchMyOrdersStatus)
-      .then((d) => { if (active) setData(d); })
-      .catch(() => {})
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, []);
 
   // 품절인데 아직 "확인했어요"를 누르지 않은 것
   const needAttention = useMemo(() => (data ? data.activeOrders.filter((o) => o.status === "out_of_stock" && !o.out_of_stock_ack_at) : []), [data]);
@@ -51,7 +50,7 @@ export function MyOrdersPage({ initialData }: { initialData?: MyOrdersData }) {
         return;
       }
       const now = new Date().toISOString();
-      setData((d) => (d ? { ...d, activeOrders: d.activeOrders.map((o) => (o.id === orderId ? { ...o, out_of_stock_ack_at: now } : o)) } : d));
+      mutate((d) => ({ ...d, activeOrders: d.activeOrders.map((o) => (o.id === orderId ? { ...o, out_of_stock_ack_at: now } : o)) }));
     } catch {
       setAckError("확인 표시를 하지 못했어요. 잠시 뒤 다시 눌러 주세요.");
     } finally {
@@ -113,6 +112,8 @@ export function MyOrdersPage({ initialData }: { initialData?: MyOrdersData }) {
             </>
           ) : null}
         </div>
+
+        {stale && <StaleNotice />}
 
         {/* 오늘의 논문 브리핑 (오늘 발행분이 있을 때만) */}
         <TodayBriefingCard />

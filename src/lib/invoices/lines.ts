@@ -67,7 +67,8 @@ export async function fetchInvoiceLines(supabase: SupabaseClient, filter: Invoic
       else if (filter.itemName) q = q.eq("item_name", filter.itemName);
       return q.order("id").range(from, to);
     },
-    { label: "명세서 거래 내역" },
+    // 명세서 줄은 수천 줄이라 여러 쪽이다 → 두 쪽씩 같이 읽는다 (순서는 id 로 고정돼 있어 겹치지 않는다)
+    { label: "명세서 거래 내역", ahead: 2 },
   );
 
   return raw.map((r) => ({
