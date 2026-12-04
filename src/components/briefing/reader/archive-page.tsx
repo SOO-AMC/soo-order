@@ -23,7 +23,9 @@ const CATEGORY_OPTIONS = CATEGORY_KEYS.map((k) => ({ value: k, label: CATEGORY_L
  * 발행된 논문만 나온다.
  */
 export function ArchivePage({ initial, today }: { initial: ReaderIssue[]; today: string }) {
-  const [issues, setIssues] = useState(initial);
+  /** 조건을 바꿔 찾은 결과. null = 아직 찾지 않음 → 처음 받은 목록(initial, 뒤에서 새로 읽히면 바뀐다)을 보여 준다 */
+  const [searched, setSearched] = useState<ReaderIssue[] | null>(null);
+  const issues = searched ?? initial;
   const [q, setQ] = useState("");
   const [category, setCategory] = useState<CategoryKey | null>(null);
   const [period, setPeriod] = useState<Period | null>(null);
@@ -32,7 +34,7 @@ export function ArchivePage({ initial, today }: { initial: ReaderIssue[]; today:
   const first = useRef(true);
 
   useEffect(() => {
-    // 처음 한 번은 서버에서 받은 목록을 그대로 쓴다
+    // 처음 한 번은 받은 목록을 그대로 쓴다
     if (first.current) {
       first.current = false;
       return;
@@ -43,7 +45,7 @@ export function ArchivePage({ initial, today }: { initial: ReaderIssue[]; today:
       searchBriefing({ q, category, from: period ? addDays(today, -(Number(period) - 1)) : null })
         .then((res) => {
           if (!active) return;
-          setIssues(res);
+          setSearched(res);
           setFailed(false);
         })
         .catch(() => active && setFailed(true))

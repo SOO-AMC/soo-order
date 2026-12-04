@@ -11,6 +11,9 @@
  */
 const store = new Map<string, { at: number; value: unknown }>();
 
+/** 실시간으로 바뀌는 목록(주문·검수·반품·품절·혈액)을 먼저 보여 줄 수 있는 시간 — 이보다 묵었으면 빈 틀에서 새로 읽는다 */
+export const LIST_CACHE_MS = 5 * 60_000;
+
 /** 가장 오래된 것부터 버린다 — 화면 종류만큼만 쌓이지만 안전장치로 둔다 */
 const MAX_ENTRIES = 40;
 

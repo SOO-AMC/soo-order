@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { BookText, Download, ExternalLink, FileText, Loader2, Search } from "lucide-react";
 import type ExcelJS from "exceljs";
@@ -13,7 +13,10 @@ import { BackButton } from "@/components/back-button";
 import { UnderlineTabs } from "@/components/list-parts";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { FilterBar, SearchField } from "@/components/workspace/filter-bar";
-import { ListSkeleton, EmptyState } from "@/components/workspace/feedback";
+import { ListSkeleton, EmptyState, StaleNotice } from "@/components/workspace/feedback";
+import { useAuth } from "@/hooks/use-auth";
+import { SCREEN_CACHE_MS } from "@/hooks/use-cached-load";
+import { readScreenCache, screenKey, writeScreenCache } from "@/lib/utils/screen-cache";
 import { PeriodPicker } from "@/components/workspace/period-picker";
 import { kstToday, presetRange, rangeText, type DateRange } from "@/lib/utils/period";
 import type { LedgerRow, InvoiceDoc } from "@/lib/types/invoice";
@@ -41,17 +44,25 @@ export function VendorLedgerPage() {
     typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("vendor"),
   );
   const [range, setRange] = useState<DateRange>(() => presetRange("thisMonth", kstToday()));
-  const [rows, setRows] = useState<LedgerRow[] | null>(null);
-  const [docs, setDocs] = useState<InvoiceDoc[] | null>(null);
+  // 처음 여는 조건(이번 달 · 전체 업체)의 결과는 기억해 뒀다가 다시 열 때 먼저 보여 주고, 뒤에서 새로 읽어 바꾼다
+  const { userId } = useAuth();
+  const [firstRange] = useState(() => presetRange("thisMonth", kstToday()));
+  const firstKey = screenKey(`ledger:${firstRange.start}:${firstRange.end}`, userId);
+  const [remembered] = useState(() => readScreenCache<{ rows: LedgerRow[]; docs: InvoiceDoc[] }>(firstKey, SCREEN_CACHE_MS));
+  const [stale, setStale] = useState(false);
+  /** 직접 조회를 눌렀다 — 뒤늦게 온 첫 화면 결과가 그 결과를 덮지 않게 */
+  const userQueried = useRef(false);
+  const [rows, setRows] = useState<LedgerRow[] | null>(remembered?.rows ?? null);
+  const [docs, setDocs] = useState<InvoiceDoc[] | null>(remembered?.docs ?? null);
   /** 마지막으로 조회한 조건(결과 위에 표시) */
-  const [queried, setQueried] = useState<{ vendor: string; range: DateRange } | null>(null);
+  const [queried, setQueried] = useState<{ vendor: string; range: DateRange } | null>(remembered ? { vendor: "전체 업체", range: firstRange } : null);
   const [view, setView] = useState<LedgerView>("monthly");
   const [lineQuery, setLineQuery] = useState("");
   /** 한 번에 그리는 줄 수. 합계는 항상 전체 줄로 계산하고, 표만 나눠 그린다 (수천 줄을 한꺼번에 그리면 느려짐) */
   const [lineLimit, setLineLimit] = useState(LINE_STEP);
   const [openingPath, setOpeningPath] = useState<string | null>(null);
   const [merging, setMerging] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!remembered);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -66,19 +77,24 @@ export function VendorLedgerPage() {
   // 처음 열면 이번 달을 바로 보여 준다 (빈 화면에서 조회 버튼을 찾지 않게)
   useEffect(() => {
     let active = true;
-    const first = presetRange("thisMonth", kstToday());
+    const first = firstRange;
     const opts = { vendorId: null, start: first.start || null, end: first.end || null };
     shareInflight(`ledger:${opts.start}:${opts.end}`, () => Promise.all([fetchVendorLedger(opts), fetchInvoiceDocs(opts)]))
       .then(([lines, docList]) => {
-        if (!active) return;
+        writeScreenCache(firstKey, { rows: lines, docs: docList });
+        if (!active || userQueried.current) return;
         setRows(lines);
         setDocs(docList);
         setQueried({ vendor: "전체 업체", range: first });
       })
-      .catch((e) => { if (active) setError(e instanceof Error ? e.message : "조회하지 못했어요. 잠시 뒤 다시 눌러 주세요."); })
-      .finally(() => { if (active) setLoading(false); });
+      .catch((e) => {
+        if (!active || userQueried.current) return;
+        if (remembered) setStale(true);
+        else setError(e instanceof Error ? e.message : "조회하지 못했어요. 잠시 뒤 다시 눌러 주세요.");
+      })
+      .finally(() => { if (active && !userQueried.current) setLoading(false); });
     return () => { active = false; };
-  }, []);
+  }, [firstRange, firstKey, remembered]);
 
   const vendorLabel = (id: string | null) => (id ? vendors.find((v) => v.id === id)?.name ?? "업체" : "전체 업체");
 
@@ -146,6 +162,8 @@ export function VendorLedgerPage() {
   /** 조회. vendorOverride 를 주면 그 업체로 바로 조회한다 (월별 합계에서 업체를 눌렀을 때) */
   const handleSearch = async (vendorOverride?: string | null) => {
     const vid = vendorOverride === undefined ? vendorId : vendorOverride;
+    userQueried.current = true;
+    setStale(false);
     setLoading(true);
     setError("");
     try {
@@ -371,6 +389,7 @@ export function VendorLedgerPage() {
           </Button>
         </section>
 
+        {stale && <StaleNotice />}
         {error && (
           <p role="alert" className="rounded-lg bg-status-late-bg px-3 py-2.5 text-sm font-medium text-status-late">
             {error}

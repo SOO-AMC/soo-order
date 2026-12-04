@@ -17,16 +17,18 @@ export interface MemberData {
 
 export async function fetchMembers(): Promise<MemberData[]> {
   const { supabase, userId } = await requireAdmin();
-  const { data: members } = await supabase
-    .from("profiles")
-    .select("id, full_name, role, position, created_at")
-    .neq("id", userId)
-    .eq("is_active", true)
-    .order("role", { ascending: true })
-    .order("full_name", { ascending: true });
-
+  // 직원 목록과 네이버웍스 연결 표를 같이 읽는다 (차례로 읽으면 왕복이 한 번 더 든다).
   // 연결 표는 서버(service_role)로만 읽는다 (관리자 확인은 위에서 끝남). 표가 아직 없으면 전부 null
-  const links = await linkStatusByUser(createAdminClient());
+  const [{ data: members }, links] = await Promise.all([
+    supabase
+      .from("profiles")
+      .select("id, full_name, role, position, created_at")
+      .neq("id", userId)
+      .eq("is_active", true)
+      .order("role", { ascending: true })
+      .order("full_name", { ascending: true }),
+    linkStatusByUser(createAdminClient()),
+  ]);
   return ((members ?? []) as Omit<MemberData, "naverworks">[]).map((m) => ({ ...m, naverworks: links.get(m.id) ?? null })).sort((a, b) => {
     if (a.role !== b.role) return a.role < b.role ? -1 : 1;
     const pinA = a.full_name === "정윤혁" ? 0 : 1;

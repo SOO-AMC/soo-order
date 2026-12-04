@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { GitMerge, Loader2, Pencil, Plus, X } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
 import { BackButton } from "@/components/back-button";
@@ -8,7 +8,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { SearchField } from "@/components/workspace/filter-bar";
-import { ListSkeleton, EmptyState } from "@/components/workspace/feedback";
+import { ListSkeleton, EmptyState, StaleNotice } from "@/components/workspace/feedback";
+import { useAuth } from "@/hooks/use-auth";
+import { useCachedLoad } from "@/hooks/use-cached-load";
+import { screenKey } from "@/lib/utils/screen-cache";
 import { HubBadge } from "@/components/blood/hub-badge";
 import { cn } from "@/lib/utils";
 import { hospitalMatches } from "@/lib/blood/hospital";
@@ -22,33 +25,22 @@ import {
 } from "@/lib/actions/blood-hospital-actions";
 import type { BloodActionResult, BloodHospitalEntry } from "@/lib/types/blood";
 
+/** 병원 목록 읽기 — 실패는 오류로 던져 화면 기억(useCachedLoad)이 구분하게 한다 */
+const loadHospitals = () =>
+  fetchBloodHospitalDirectory().then((res) => {
+    if (!res.ok) throw new Error(res.error);
+    return res.data;
+  });
+
 /**
  * 혈액 병원 관리 (관리자). 같은 병원이 여러 이름으로 갈라졌으면 합치고, 강아지 혈액 거점병원을 지정한다.
  * 거점병원에서 받은 강아지 혈액은 명세서·금액을 챙기지 않는다 (고양이 혈액·출고는 정산).
  */
 export function BloodHospitalsPage() {
-  const [list, setList] = useState<BloodHospitalEntry[] | null>(null);
-  const [loadError, setLoadError] = useState("");
+  const { userId } = useAuth();
+  // 조금 전에 본 목록이 있으면 먼저 보여 주고, 뒤에서 항상 새로 읽어 바꾼다
+  const { data: list, error: loadError, stale, reload } = useCachedLoad<BloodHospitalEntry[]>(screenKey("blood-hospitals", userId), loadHospitals);
   const [query, setQuery] = useState("");
-  const [reloadKey, setReloadKey] = useState(0);
-
-  useEffect(() => {
-    let active = true;
-    fetchBloodHospitalDirectory()
-      .then((res) => {
-        if (!active) return;
-        if (res.ok) {
-          setList(res.data);
-          setLoadError("");
-        } else setLoadError(res.error);
-      })
-      .catch(() => active && setLoadError("병원 목록을 불러오지 못했어요."));
-    return () => {
-      active = false;
-    };
-  }, [reloadKey]);
-
-  const reload = () => setReloadKey((k) => k + 1);
   const visible = useMemo(
     () => (list ?? []).filter((h) => hospitalMatches({ name: h.name, aliases: h.aliases.map((a) => a.alias) }, query)),
     [list, query],
@@ -64,6 +56,7 @@ export function BloodHospitalsPage() {
         </p>
         <SearchField id="hospital-search" value={query} onChange={setQuery} placeholder="병원 이름 검색" />
 
+        {stale && <StaleNotice />}
         {loadError ? (
           <div className="rounded-xl bg-card ring-1 ring-border">
             <EmptyState title="병원 목록을 불러오지 못했어요" description={loadError} />

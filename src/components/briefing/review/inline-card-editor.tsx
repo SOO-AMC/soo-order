@@ -327,18 +327,27 @@ export function useInlineCardEdit({
       setCancelArmed(false);
       setError("");
     },
-    save: async () => {
-      if (!draft || saving) return;
+    /** 저장 — 저장됐으면 true (고치는 상태도 닫힌다) */
+    save: async (): Promise<boolean> => {
+      if (!draft || saving) return false;
       const parsed = parseCard(finalizeDraft(draft));
-      if (!parsed.ok) return setError(`형식이 맞지 않아요 (${parsed.error})`);
+      if (!parsed.ok) {
+        setError(`형식이 맞지 않아요 (${parsed.error})`);
+        return false;
+      }
       setSaving(true);
       setError("");
       try {
         const err = await onSave(parsed.card);
-        if (err) setError(err);
-        else reset();
+        if (err) {
+          setError(err);
+          return false;
+        }
+        reset();
+        return true;
       } catch {
         setError("저장하지 못했어요. 잠시 뒤 다시 눌러 주세요.");
+        return false;
       } finally {
         setSaving(false);
       }
@@ -350,8 +359,28 @@ export function useInlineCardEdit({
   };
 }
 
-/** 고치는 중에 승인 칸 자리에 오는 저장 · 취소 */
-export function EditSaveBar({ edit, className }: { edit: InlineCardEdit; className?: string }) {
+/**
+ * 고치는 중에 승인 칸 자리에 오는 저장 · 취소.
+ * approve 를 주면(검수 화면) 맨 앞 큰 버튼이 "저장하고 승인"이 된다 — 고친 뒤 승인까지 한 번에 (2026-12-04 사용자 결정).
+ * 고친 곳이 없으면 그 버튼은 "그대로 승인". 저장만 하고 더 보려면 "저장만".
+ */
+export function EditSaveBar({
+  edit,
+  className,
+  approve,
+  onSaved,
+}: {
+  edit: InlineCardEdit;
+  className?: string;
+  /** 저장하고 승인 (검수 화면에서만) */
+  approve?: { run: () => void; busy: boolean };
+  /** "저장"·"저장만"으로 저장이 끝났을 때 */
+  onSaved?: () => void;
+}) {
+  const saveOnly = async () => {
+    if (await edit.save()) onSaved?.();
+  };
+  const blocked = edit.saving || edit.overs.length > 0 || !!approve?.busy;
   return (
     <div className={cn("space-y-2 rounded-2xl bg-card p-3 ring-2 ring-primary/40", className)}>
       <p className="flex items-center gap-1.5 text-[13px] font-semibold text-primary">
@@ -363,14 +392,28 @@ export function EditSaveBar({ edit, className }: { edit: InlineCardEdit; classNa
         </p>
       )}
       {edit.cancelArmed && <p className="text-[13px] font-medium text-status-ask">고친 내용이 사라져요. 한 번 더 누르면 취소돼요.</p>}
-      <div className="grid grid-cols-[1fr_auto] gap-2">
-        <Button className="h-11 rounded-xl text-[16px] font-bold" disabled={edit.saving || !edit.dirty || edit.overs.length > 0} onClick={edit.save}>
-          {edit.saving ? <Loader2 className="size-5 animate-spin" /> : <CheckCircle2 className="size-5" />} {edit.dirty ? "저장" : "바뀐 곳 없음"}
-        </Button>
-        <Button variant="outline" className="h-11 rounded-xl px-4 font-semibold" disabled={edit.saving} onClick={edit.cancel}>
-          {edit.cancelArmed ? "버리고 닫기" : "취소"}
-        </Button>
-      </div>
+      {approve ? (
+        <div className="grid grid-cols-[1fr_auto_auto] gap-2">
+          <Button className="h-11 rounded-xl px-3 text-[15px] font-bold" disabled={blocked} onClick={approve.run}>
+            {edit.saving || approve.busy ? <Loader2 className="size-5 animate-spin" /> : <CheckCircle2 className="size-5" />} {edit.dirty ? "저장하고 승인" : "그대로 승인"}
+          </Button>
+          <Button variant="outline" className="h-11 rounded-xl px-3 font-semibold" disabled={blocked || !edit.dirty} onClick={saveOnly}>
+            저장만
+          </Button>
+          <Button variant="outline" className="h-11 rounded-xl px-3 font-semibold" disabled={edit.saving || approve.busy} onClick={edit.cancel}>
+            {edit.cancelArmed ? "버리고 닫기" : "취소"}
+          </Button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-[1fr_auto] gap-2">
+          <Button className="h-11 rounded-xl text-[16px] font-bold" disabled={edit.saving || !edit.dirty || edit.overs.length > 0} onClick={saveOnly}>
+            {edit.saving ? <Loader2 className="size-5 animate-spin" /> : <CheckCircle2 className="size-5" />} {edit.dirty ? "저장" : "바뀐 곳 없음"}
+          </Button>
+          <Button variant="outline" className="h-11 rounded-xl px-4 font-semibold" disabled={edit.saving} onClick={edit.cancel}>
+            {edit.cancelArmed ? "버리고 닫기" : "취소"}
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

@@ -4,6 +4,7 @@ import { useEffect, useState, useCallback, useMemo, useRef, type ReactNode } fro
 import Link from "next/link";
 import { Camera, ChevronRight, CircleX, ExternalLink, Trash2, X } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
+import { LIST_CACHE_MS, readScreenCache, screenKey, writeScreenCache } from "@/lib/utils/screen-cache";
 import { deleteOrdersWithReason } from "@/lib/actions/order-delete-action";
 import { DeleteReasonInput } from "@/components/orders/delete-order-button";
 import { createClient } from "@/lib/supabase/client";
@@ -84,15 +85,19 @@ function MetaLine({ order, withDate, withQty }: { order: OrderWithRequester; wit
 }
 
 export function OutOfStockList({
-  initialOrders,
   headerAction,
 }: {
-  initialOrders?: OrderWithRequester[];
   headerAction?: ReactNode;
 }) {
   const { isAdmin, userId: currentUserId } = useAuth();
-  const [orders, setOrders] = useState<OrderWithRequester[]>(initialOrders ?? []);
-  const [isLoading, setIsLoading] = useState(!initialOrders);
+  // 목록은 화면이 뜬 뒤 브라우저가 읽는다 (서버에서도 읽으면 같은 목록을 두 번 읽고, 그동안 화면 이동이 멈춘다).
+  // 조금 전에 본 목록이 있으면 먼저 보여 주고 뒤에서 새로 읽어 바꾼다.
+  const cacheKey = screenKey("orders-out-of-stock", currentUserId);
+  const [cachedOrders] = useState(() => readScreenCache<OrderWithRequester[]>(cacheKey, LIST_CACHE_MS));
+  const [orders, setOrders] = useState<OrderWithRequester[]>(cachedOrders ?? []);
+  const [isLoading, setIsLoading] = useState(!cachedOrders);
+  /** 이번에 새로 읽은 목록인가 — 기억해 둔 목록을 다시 기억에 넣으면 묵은 목록이 새것처럼 남는다 */
+  const freshRef = useRef(false);
   const [error, setError] = useState("");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [isProcessing, setIsProcessing] = useState(false);
@@ -120,13 +125,18 @@ export function OutOfStockList({
       return;
     }
 
+    freshRef.current = true;
+    setError("");
     setOrders((data as OrderWithRequester[]) ?? []);
     setIsLoading(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const ordersRef = useRef(orders);
-  useEffect(() => { ordersRef.current = orders; }, [orders]);
+  useEffect(() => {
+    ordersRef.current = orders;
+    if (freshRef.current) writeScreenCache(cacheKey, orders);
+  }, [orders, cacheKey]);
 
   const handleRealtime = useCallback(
     async (payload: RealtimePostgresChangesPayload<Record<string, unknown>>) => {

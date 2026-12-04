@@ -207,7 +207,8 @@ export async function generatePaperCard(paperId: string): Promise<ActionResult<G
   if (info?.status === "published") return PUBLISHED_LOCK;
 
   // 자동으로 찾은 논문: 초록을 요약하는 방식으로 다시 만들고, 출처는 처음 찾을 때의 데이터베이스 값을 그대로 둔다.
-  // 검수 없이 나가는 논문이라 AI 로 만들었으면 바로 검수 완료로 둔다 (AI 없이 만들었으면 초안)
+  // 다시 만든 카드는 항상 검수 전(초안)으로 둔다 — 2026-11-30부터 자동 찾기 논문도 검수를 거쳐야 나간다.
+  // (예전 "검수 없음" 때는 AI 로 만들면 바로 검수 완료로 뒀다. 그대로 두면 다시 만들기만 눌러도 검수 없이 예약됐다 — 2026-12-04 고침)
   const auto = parseAutoMemo(paper.admin_memo);
   try {
     const result = await designCard(
@@ -226,7 +227,6 @@ export async function generatePaperCard(paperId: string): Promise<ActionResult<G
     const card = keptSource
       ? { ...result.card, category: auto?.category ?? result.card.category, detail, source: { ...keptSource, studyType: result.card.source.studyType ?? keptSource.studyType } }
       : result.card;
-    const autoReady = !!auto && result.mode === "ai";
     const { data, error } = await supabase
       .from("briefing_papers")
       .update({
@@ -237,9 +237,9 @@ export async function generatePaperCard(paperId: string): Promise<ActionResult<G
         category: paper.category ?? card.category,
         generation_status: result.mode,
         ai_provider_info: result.providerInfo,
-        review_status: autoReady ? "reviewed" : "draft",
-        reviewed_by: autoReady ? userId : null,
-        reviewed_at: autoReady ? new Date().toISOString() : null,
+        review_status: "draft",
+        reviewed_by: null,
+        reviewed_at: null,
       })
       .eq("id", paperId)
       .select(PAPER_COLS)

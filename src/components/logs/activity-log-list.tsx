@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback, useRef } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import { History, Loader2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
@@ -9,10 +9,13 @@ import { PageHeader } from "@/components/page-header";
 import { BackButton } from "@/components/back-button";
 import { SavedViews } from "@/components/workspace/saved-views";
 import { FilterBar, SearchField } from "@/components/workspace/filter-bar";
-import { ListSkeleton, EmptyState } from "@/components/workspace/feedback";
+import { ListSkeleton, EmptyState, StaleNotice } from "@/components/workspace/feedback";
 import { PeriodPicker } from "@/components/workspace/period-picker";
 import { kstToday, type DateRange } from "@/lib/utils/period";
 import { formatDateTime } from "@/lib/utils/format";
+import { useAuth } from "@/hooks/use-auth";
+import { SCREEN_CACHE_MS } from "@/hooks/use-cached-load";
+import { readScreenCache, screenKey, writeScreenCache } from "@/lib/utils/screen-cache";
 
 interface ActivityLog {
   id: string;
@@ -46,24 +49,28 @@ const CATEGORY_LABEL: Record<string, string> = {
 
 const PAGE = 50;
 
-interface ActivityLogListProps {
-  initialData: ActivityLog[];
-}
-
 /** 활동 로그 (관리자). 누가 언제 무엇을 했는지 — 분류 보기 · 설명 검색 · 기간 · 50건씩 더 보기 */
-export function ActivityLogList({ initialData }: ActivityLogListProps) {
-  const [logs, setLogs] = useState<ActivityLog[]>(initialData);
+export function ActivityLogList() {
+  const { userId } = useAuth();
+  // 조건 없이 처음 여는 목록만 기억한다 — 조금 전에 본 것이 있으면 먼저 보여 주고 뒤에서 새로 읽어 바꾼다
+  const cacheKey = screenKey("activity-logs", userId);
+  const [cached] = useState(() => readScreenCache<ActivityLog[]>(cacheKey, SCREEN_CACHE_MS));
+  const [logs, setLogs] = useState<ActivityLog[]>(cached ?? []);
   const [category, setCategory] = useState<Category>("all");
   const [search, setSearch] = useState("");
   const [range, setRange] = useState<DateRange>({ start: "", end: "" });
   const [today] = useState(kstToday);
-  const [isLoading, setIsLoading] = useState(false);
-  const [hasMore, setHasMore] = useState(initialData.length === PAGE);
+  const [isLoading, setIsLoading] = useState(!cached);
+  const [hasMore, setHasMore] = useState((cached?.length ?? 0) === PAGE);
+  const [failed, setFailed] = useState(false);
+  /** 보낸 조회 번호 — 늦게 온 예전 답(처음 목록)이 조건을 바꾼 뒤의 답을 덮지 않게 */
+  const seq = useRef(0);
   const debounceRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   const supabase = createClient();
 
   const fetchLogs = useCallback(
     async (opts?: { cat?: Category; q?: string; range?: DateRange; cursor?: string }) => {
+      const mine = ++seq.current;
       setIsLoading(true);
       const cat = opts?.cat ?? category;
       const q = opts?.q ?? search;
@@ -81,8 +88,17 @@ export function ActivityLogList({ initialData }: ActivityLogListProps) {
       if (opts?.cursor) query = query.lt("created_at", opts.cursor);
       query = query.limit(PAGE);
 
-      const { data } = await query;
+      const { data, error } = await query;
+      if (mine !== seq.current) return;
+      // 읽지 못했으면 보이던 목록을 지우지 않고 알린다
+      setFailed(!!error);
+      if (error) {
+        setIsLoading(false);
+        return;
+      }
       const newLogs = (data as ActivityLog[]) ?? [];
+      const plain = cat === "all" && !q.trim() && !r.start && !r.end && !opts?.cursor;
+      if (plain) writeScreenCache(cacheKey, newLogs);
 
       if (opts?.cursor) setLogs((prev) => [...prev, ...newLogs]);
       else setLogs(newLogs);
@@ -90,8 +106,17 @@ export function ActivityLogList({ initialData }: ActivityLogListProps) {
       setHasMore(newLogs.length === PAGE);
       setIsLoading(false);
     },
-    [supabase, category, search, range]
+    [supabase, category, search, range, cacheKey]
   );
+
+  // 처음 한 번 읽는다
+  const fetchRef = useRef(fetchLogs);
+  useEffect(() => {
+    fetchRef.current = fetchLogs;
+  }, [fetchLogs]);
+  useEffect(() => {
+    fetchRef.current();
+  }, []);
 
   const changeCategory = (value: Category) => {
     setCategory(value);
@@ -128,6 +153,8 @@ export function ActivityLogList({ initialData }: ActivityLogListProps) {
           <SearchField id="log-search" value={search} onChange={changeSearch} placeholder="설명 검색 (품목·이름 등)" />
         </FilterBar>
         <PeriodPicker value={range} onChange={changeRange} today={today} presets={["thisMonth", "lastMonth", "last3", "all"]} idPrefix="log" />
+
+        {failed && <StaleNotice />}
 
         {isLoading && logs.length === 0 ? (
           <ListSkeleton rows={10} />

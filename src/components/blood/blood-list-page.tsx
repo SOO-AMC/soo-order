@@ -19,6 +19,7 @@ import { ANIMAL_TYPE_LABEL, SETTLEMENT_TYPE_LABEL } from "@/lib/types/blood";
 import type { RealtimePostgresChangesPayload } from "@supabase/supabase-js";
 import { applyRealtimeChange } from "@/lib/utils/realtime-list";
 import { useAuth } from "@/hooks/use-auth";
+import { LIST_CACHE_MS, readScreenCache, screenKey, writeScreenCache } from "@/lib/utils/screen-cache";
 import { HubBadge } from "@/components/blood/hub-badge";
 import { isHubCase, needsSettlement } from "@/lib/blood/hospital";
 import { selectWithHospital } from "@/lib/blood/select";
@@ -44,14 +45,19 @@ const at = (iso: string | null | undefined) =>
  * 밑줄 탭 = 수령/출고(데이터 종류), 보기 = 미확인/확인완료, 검색·필터, 표, 상세 패널(읽기 전용 — 확인·수정은 전체 보기에서).
  */
 export function BloodListPage({
-  initialRecords,
   headerLeading,
 }: {
-  initialRecords?: BloodRecordWithCreator[];
   headerLeading?: ReactNode;
 }) {
-  const [records, setRecords] = useState<BloodRecordWithCreator[]>(initialRecords ?? []);
-  const [isLoading, setIsLoading] = useState(!initialRecords);
+  const { isAdmin, userId: currentUserId } = useAuth();
+  // 목록은 화면이 뜬 뒤 브라우저가 읽는다 (서버에서도 읽으면 같은 목록을 두 번 읽고, 그동안 화면 이동이 멈춘다).
+  // 조금 전에 본 목록이 있으면 먼저 보여 주고 뒤에서 새로 읽어 바꾼다.
+  const cacheKey = screenKey("blood-records", currentUserId);
+  const [cachedRecords] = useState(() => readScreenCache<BloodRecordWithCreator[]>(cacheKey, LIST_CACHE_MS));
+  const [records, setRecords] = useState<BloodRecordWithCreator[]>(cachedRecords ?? []);
+  const [isLoading, setIsLoading] = useState(!cachedRecords);
+  /** 이번에 새로 읽은 목록인가 — 기억해 둔 목록을 다시 기억에 넣으면 묵은 목록이 새것처럼 남는다 */
+  const freshRef = useRef(false);
   const [error, setError] = useState("");
   const [type, setType] = useState<BloodType>("received");
   const [view, setView] = useState<ViewKey>("all");
@@ -61,7 +67,6 @@ export function BloodListPage({
   const [detailId, setDetailId] = useState<string | null>(null);
   const [thisYear] = useState(() => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Seoul" }).slice(0, 4));
   const supabase = createClient();
-  const { isAdmin } = useAuth();
 
   const fetchRecords = useCallback(async () => {
     const { data, error } = await selectWithHospital<BloodRecordWithCreator[]>((sel) => supabase.from("blood_records").select(sel).order("record_date", { ascending: false }));
@@ -70,13 +75,18 @@ export function BloodListPage({
       setIsLoading(false);
       return;
     }
+    freshRef.current = true;
+    setError("");
     setRecords((data as BloodRecordWithCreator[]) ?? []);
     setIsLoading(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const recordsRef = useRef(records);
-  useEffect(() => { recordsRef.current = records; }, [records]);
+  useEffect(() => {
+    recordsRef.current = records;
+    if (freshRef.current) writeScreenCache(cacheKey, records);
+  }, [records, cacheKey]);
 
   const handleRealtime = useCallback(
     async (payload: RealtimePostgresChangesPayload<Record<string, unknown>>) => {

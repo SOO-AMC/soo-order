@@ -7,13 +7,16 @@ import { AlertTriangle, PackageSearch, PiggyBank, Search } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
 import { BackButton } from "@/components/back-button";
 import { ListSkeleton, EmptyState } from "@/components/workspace/feedback";
+import { useAuth } from "@/hooks/use-auth";
+import { SCREEN_CACHE_MS } from "@/hooks/use-cached-load";
+import { readScreenCache, screenKey, writeScreenCache } from "@/lib/utils/screen-cache";
 import { OrderStatusBadge } from "@/components/orders/order-status-badge";
 import { cn } from "@/lib/utils";
 import { toKSTDateString } from "@/lib/utils/format";
 import { fetchItemOverview, searchItems } from "@/lib/actions/item-overview-action";
 import { fetchPriceAnalysis } from "@/lib/actions/price-analysis-action";
 import { compareRanges, kstToday } from "@/lib/utils/period";
-import type { PriceAnalysisRow } from "@/lib/types/invoice";
+import type { PriceAnalysisResult, PriceAnalysisRow } from "@/lib/types/invoice";
 import { shareInflight } from "@/lib/utils/inflight";
 import type { OrderStatus } from "@/lib/types/order";
 import type { ItemOverview, ItemPricePoint } from "@/lib/types/item-overview";
@@ -84,7 +87,17 @@ function TrendLine({ points }: { points: ItemPricePoint[] }) {
  */
 export function ItemOverviewPage({ productId, name }: { productId: string | null; name: string | null }) {
   const router = useRouter();
-  const [data, setData] = useState<ItemOverview | null>(null);
+  const { userId } = useAuth();
+  // 조금 전에 본 것이 있으면 먼저 보여 주고, 뒤에서 새로 읽어 바꾼다.
+  // 품목은 마지막으로 본 한 건만 기억한다 (품목마다 쌓으면 다른 화면의 기억을 밀어낸다).
+  const target = productId ?? (name ? `name:${name}` : null);
+  const lastKey = screenKey("item-overview-last", userId);
+  const [firstRanges] = useState(() => compareRanges("mom", kstToday()));
+  const changesKey = screenKey(`price-analysis:${firstRanges.a.start}:${firstRanges.a.end}:${firstRanges.b.start}:${firstRanges.b.end}`, userId);
+  const [data, setData] = useState<ItemOverview | null>(() => {
+    const hit = readScreenCache<{ target: string; data: ItemOverview }>(lastKey, SCREEN_CACHE_MS);
+    return hit && hit.target === target ? hit.data : null;
+  });
   const [error, setError] = useState("");
   const [q, setQ] = useState("");
   const [results, setResults] = useState<{ id: string; name: string; notes: string }[]>([]);
@@ -92,28 +105,35 @@ export function ItemOverviewPage({ productId, name }: { productId: string | null
   const boxRef = useRef<HTMLDivElement>(null);
   const hasTarget = !!(productId || name);
   /** 첫 화면(품목을 고르기 전)에 보여 줄 "지난달 → 이번 달" 단가 변화 */
-  const [changes, setChanges] = useState<PriceAnalysisRow[] | null>(null);
+  const [changes, setChanges] = useState<PriceAnalysisRow[] | null>(() => (hasTarget ? null : readScreenCache<PriceAnalysisResult>(changesKey, SCREEN_CACHE_MS)?.rows ?? null));
 
   useEffect(() => {
     if (hasTarget) return;
     let active = true;
-    const r = compareRanges("mom", kstToday());
+    const r = firstRanges;
     shareInflight(`price-analysis:${r.a.start}:${r.a.end}:${r.b.start}:${r.b.end}`, () =>
       fetchPriceAnalysis({ aStart: r.a.start, aEnd: r.a.end, bStart: r.b.start, bEnd: r.b.end, vendorId: null }),
     )
-      .then((res) => { if (active) setChanges(res.rows); })
-      .catch(() => { if (active) setChanges([]); });
+      .then((res) => {
+        writeScreenCache(changesKey, res);
+        if (active) setChanges(res.rows);
+      })
+      // 읽지 못했으면 보이던 것을 그대로 둔다 (없었으면 빈 목록)
+      .catch(() => { if (active) setChanges((prev) => prev ?? []); });
     return () => { active = false; };
-  }, [hasTarget]);
+  }, [hasTarget, firstRanges, changesKey]);
 
   useEffect(() => {
     if (!hasTarget) return;
     let active = true;
     fetchItemOverview({ productId, name })
-      .then((d) => { if (active) setData(d); })
+      .then((d) => {
+        if (target) writeScreenCache(lastKey, { target, data: d });
+        if (active) setData(d);
+      })
       .catch((e) => { if (active) setError(e instanceof Error ? e.message : "불러오지 못했어요."); });
     return () => { active = false; };
-  }, [productId, name, hasTarget]);
+  }, [productId, name, hasTarget, target, lastKey]);
 
   // 품목 찾기 (입력을 잠깐 멈추면 검색)
   useEffect(() => {
@@ -235,7 +255,7 @@ export function ItemOverviewPage({ productId, name }: { productId: string | null
               })()
             )}
           </>
-        ) : error ? (
+        ) : error && !data ? (
           <p role="alert" className="rounded-lg bg-status-late-bg px-3 py-2.5 text-sm font-medium text-status-late">{error}</p>
         ) : !data || !stats ? (
           <ListSkeleton rows={8} />

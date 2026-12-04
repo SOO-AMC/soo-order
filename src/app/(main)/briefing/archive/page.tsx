@@ -1,22 +1,9 @@
 import type { Metadata } from "next";
-import { getSessionProfile } from "@/lib/supabase/server";
-import { searchBriefing } from "@/lib/actions/briefing-reader-actions";
-import { BriefingHeader } from "@/components/briefing/reader/today-page";
-import { ArchivePage } from "@/components/briefing/reader/archive-page";
-import { BriefingLoadError } from "@/components/briefing/reader/load-error";
-import { kstDate } from "@/lib/briefing/kst";
+import { ArchiveScreen } from "@/components/briefing/reader/reader-screens";
 
 export const metadata: Metadata = { title: "지난 논문" };
-export const dynamic = "force-dynamic";
 
-/** 지난 브리핑 · 검색 (전 직원) */
-export default async function BriefingArchivePage() {
-  const { isAdmin } = await getSessionProfile();
-  const issues = await searchBriefing().catch(() => null);
-  return (
-    <>
-      <BriefingHeader isAdmin={isAdmin} />
-      {issues ? <ArchivePage initial={issues} today={kstDate()} /> : <BriefingLoadError />}
-    </>
-  );
+/** 지난 브리핑 · 검색 (전 직원). 자료는 화면이 뜬 뒤 읽는다(reader-screens.tsx) */
+export default function BriefingArchivePage() {
+  return <ArchiveScreen />;
 }

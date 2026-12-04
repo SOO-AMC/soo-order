@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import Link from "next/link";
 import { CalendarDays, ChevronRight, MonitorPlay, Newspaper, Settings2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -46,12 +47,15 @@ export function TodayPage({
   issue,
   isAdmin,
   past,
+  notice,
 }: {
   today: string;
   issue: ReaderIssue | null;
   isAdmin: boolean;
   /** 오늘 발행 시각(08:30)이 지났는지 */
   past: boolean;
+  /** 머리 면 위에 띄울 안내 (새로 읽지 못해 조금 전 자료를 보여 줄 때) */
+  notice?: ReactNode;
 }) {
   const papers = issue?.papers ?? [];
   const total = papers.length;
@@ -63,6 +67,7 @@ export function TodayPage({
       <BriefingHeader isAdmin={isAdmin} />
 
       <div className="mx-auto max-w-md space-y-4 p-4 md:max-w-2xl lg:max-w-6xl lg:px-6">
+        {notice}
         {/* 머리 면: 날짜 + 오늘 몇 건 */}
         <section className="bf bf-text bf-navy-surface relative overflow-hidden rounded-2xl px-5 pb-6 pt-5 text-white lg:px-9 lg:pb-9 lg:pt-8">
           {/* 가는 금색 곡선 (이미지 없이) */}

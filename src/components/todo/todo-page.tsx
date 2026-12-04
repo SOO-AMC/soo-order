@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type ComponentType } from "react";
+import { useEffect, useRef, useState, type ComponentType } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -18,9 +18,13 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { PageHeader } from "@/components/page-header";
-import { EmptyState, Skeleton } from "@/components/workspace/feedback";
+import { EmptyState, Skeleton, StaleNotice } from "@/components/workspace/feedback";
+import { useAuth } from "@/hooks/use-auth";
+import { SCREEN_CACHE_MS } from "@/hooks/use-cached-load";
 import { useTabCounts } from "@/hooks/use-tab-counts";
-import { fetchTodoAlerts } from "@/lib/actions/todo-action";
+import { readTodoAlerts } from "@/lib/orders/todo-alerts";
+import { createClient } from "@/lib/supabase/client";
+import { readScreenCache, screenKey, writeScreenCache } from "@/lib/utils/screen-cache";
 import type { AlertItem, AlertSection, AlertsData } from "@/lib/types/dashboard";
 
 type Tone = "late" | "ask" | "doing";
@@ -35,10 +39,23 @@ const TONE: Record<Tone, { icon: string; text: string }> = {
  * 처리할 일 (관리자 모바일 첫 탭, 디자인 시스템 "모바일 · 관리자").
  * 숫자 4칸 → "확인이 필요해요"(밀린 것) → 바로 가기. 누르면 해당 화면의 그 보기로 간다.
  */
-export function TodoPage({ initialAlerts }: { initialAlerts?: AlertsData }) {
+export function TodoPage() {
   const counts = useTabCounts();
-  const [alerts, setAlerts] = useState<AlertsData | null>(initialAlerts ?? null);
+  const { userId } = useAuth();
+  // 조금 전에 본 것이 있으면 먼저 보여 주고, 뒤에서 항상 새로 읽어 바꾼다
+  const cacheKey = screenKey("todo", userId);
+  const [alerts, setAlerts] = useState<AlertsData | null>(() => readScreenCache<AlertsData>(cacheKey, SCREEN_CACHE_MS));
   const [failed, setFailed] = useState(false);
+  /** 보낸 조회 번호 · 화면에 반영한 번호 — 늦게 온 예전 답이 새 답을 덮지 않게 */
+  const issued = useRef(0);
+  const shown = useRef(0);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const [today] = useState(() =>
     new Date().toLocaleDateString("ko-KR", { timeZone: "Asia/Seoul", month: "long", day: "numeric", weekday: "short" })
   );
@@ -46,21 +63,28 @@ export function TodoPage({ initialAlerts }: { initialAlerts?: AlertsData }) {
   // 건수가 바뀌면(실시간) 밀린 목록도 다시 계산
   const countKey = `${counts.orders.count}-${counts.inspection.count}-${counts.returns.count}`;
   useEffect(() => {
-    let active = true;
-    const t = setTimeout(() => {
-      fetchTodoAlerts()
+    const run = () => {
+      const mine = ++issued.current;
+      readTodoAlerts(createClient())
         .then((a) => {
-          if (!active) return;
+          if (!mounted.current || mine < shown.current) return;
+          shown.current = mine;
+          writeScreenCache(cacheKey, a);
           setAlerts(a);
           setFailed(false);
         })
-        .catch(() => active && setFailed(true));
-    }, 400);
-    return () => {
-      active = false;
-      clearTimeout(t);
+        .catch(() => {
+          if (mounted.current && mine >= shown.current) setFailed(true);
+        });
     };
-  }, [countKey]);
+    // 처음에는 바로 읽고, 그 뒤(건수가 실시간으로 바뀔 때)는 잠깐 모아서 읽는다
+    if (issued.current === 0) {
+      run();
+      return;
+    }
+    const t = setTimeout(run, 400);
+    return () => clearTimeout(t);
+  }, [countKey, cacheKey]);
 
   const sections: {
     key: string;
@@ -141,6 +165,7 @@ export function TodoPage({ initialAlerts }: { initialAlerts?: AlertsData }) {
         </div>
 
         {/* 확인이 필요해요 */}
+        {failed && alerts && <StaleNotice />}
         {failed && !alerts && (
           <div className="rounded-2xl bg-card ring-1 ring-border">
             <EmptyState title="밀린 일을 불러오지 못했어요" description="잠시 뒤 다시 열어 주세요." />

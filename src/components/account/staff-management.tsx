@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useMemo, useActionState } from "react";
+import { useState, useMemo, useActionState } from "react";
 import { ChevronRight, KeyRound, Pencil, Plus, Trash2, Users } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -10,7 +10,10 @@ import { PageHeader } from "@/components/page-header";
 import { SavedViews } from "@/components/workspace/saved-views";
 import { FilterBar, SearchField, FilterChip, ClearFilters } from "@/components/workspace/filter-bar";
 import { DetailPanel, WorkspaceSplit, DetailFields } from "@/components/workspace/detail-panel";
-import { ListSkeleton, EmptyState } from "@/components/workspace/feedback";
+import { ListSkeleton, EmptyState, StaleNotice } from "@/components/workspace/feedback";
+import { useAuth } from "@/hooks/use-auth";
+import { useCachedLoad } from "@/hooks/use-cached-load";
+import { screenKey } from "@/lib/utils/screen-cache";
 import {
   Dialog,
   DialogContent,
@@ -71,24 +74,18 @@ function Avatar({ name, className }: { name: string; className?: string }) {
  * 직원 관리 (관리자, 디자인 시스템 데이터 작업대).
  * 보기 = 직책, 필터 = 권한·이름, 표 → 상세 패널(정보 수정·비밀번호 초기화·계정 삭제).
  */
-export function StaffManagement({ initialMembers }: { initialMembers?: MemberData[] }) {
-  const [members, setMembers] = useState<MemberData[]>(initialMembers ?? []);
-  const [isLoading, setIsLoading] = useState(!initialMembers);
+const NO_MEMBERS: MemberData[] = [];
+
+export function StaffManagement() {
+  const { userId } = useAuth();
+  // 조금 전에 본 목록이 있으면 먼저 보여 주고, 뒤에서 항상 새로 읽어 바꾼다
+  const { data, loading: isLoading, error: loadError, stale, reload: refreshMembers } = useCachedLoad<MemberData[]>(screenKey("members", userId), fetchMembers);
+  const members = data ?? NO_MEMBERS;
   const [query, setQuery] = useState("");
   const [view, setView] = useState<ViewKey>("all");
   const [roleFilter, setRoleFilter] = useState<Role | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
   const [dialog, setDialog] = useState<DialogType>(null);
-
-  useEffect(() => {
-    fetchMembers()
-      .then((data) => setMembers(data))
-      .finally(() => setIsLoading(false));
-  }, []);
-
-  const refreshMembers = () => {
-    fetchMembers().then((data) => setMembers(data));
-  };
 
   const closeDialog = (changed = false) => {
     setDialog(null);
@@ -165,8 +162,14 @@ export function StaffManagement({ initialMembers }: { initialMembers?: MemberDat
           <ClearFilters show={hasFilters} onClear={clearFilters} />
         </FilterBar>
 
+        {stale && <StaleNotice />}
+
         {isLoading ? (
           <ListSkeleton rows={8} />
+        ) : loadError ? (
+          <div className="rounded-xl bg-card ring-1 ring-border">
+            <EmptyState icon={Users} title="직원 목록을 불러오지 못했어요" description="잠시 뒤 다시 열어 주세요." />
+          </div>
         ) : list.length === 0 ? (
           <div className="rounded-xl bg-card ring-1 ring-border">
             <EmptyState

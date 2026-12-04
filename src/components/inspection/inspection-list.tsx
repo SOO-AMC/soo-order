@@ -28,7 +28,7 @@ import { useCommentMarks } from "@/hooks/use-comment-marks";
 import { toKSTDateString } from "@/lib/utils/format";
 import { logClientAction } from "@/app/(main)/log-action";
 import { useAuth } from "@/hooks/use-auth";
-import { readScreenCache, screenKey, writeScreenCache } from "@/lib/utils/screen-cache";
+import { LIST_CACHE_MS, readScreenCache, screenKey, writeScreenCache } from "@/lib/utils/screen-cache";
 import type { OrderWithRequester } from "@/lib/types/order";
 import type { RealtimePostgresChangesPayload } from "@supabase/supabase-js";
 import { applyRealtimeChange, pruneSet } from "@/lib/utils/realtime-list";
@@ -163,9 +163,6 @@ const QtyCell = memo(function QtyCell({
     </button>
   );
 });
-
-/** 기억해 둔 목록을 먼저 보여 줄 수 있는 시간 — 이보다 묵었으면 빈 틀에서 새로 읽는다 */
-const LIST_CACHE_MS = 5 * 60_000;
 
 export function InspectionList({
   initialView,

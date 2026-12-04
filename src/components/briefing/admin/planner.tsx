@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowDown, ArrowUp, CalendarClock, ClipboardCheck, CalendarOff, CheckCircle2, ChevronDown, ChevronRight, CircleAlert, GripVertical, Inbox, Loader2, Newspaper, Plus, Send, Settings, Sparkles, Trash2, Undo2, Upload, X } from "lucide-react";
@@ -9,7 +9,10 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { PageHeader } from "@/components/page-header";
 import { BackButton } from "@/components/back-button";
-import { EmptyState, ListSkeleton } from "@/components/workspace/feedback";
+import { EmptyState, ListSkeleton, StaleNotice } from "@/components/workspace/feedback";
+import { useAuth } from "@/hooks/use-auth";
+import { useCachedLoad } from "@/hooks/use-cached-load";
+import { screenKey } from "@/lib/utils/screen-cache";
 import { AutoFinder } from "@/components/briefing/admin/auto-finder";
 import { deletePaper, generatePaperCard } from "@/lib/actions/briefing-admin-actions";
 import { fetchPlanner, movePaper, reviewCleanPapers, uploadPapers, type PlannerData, type PlannerDay, type PlannerPaperRow } from "@/lib/actions/briefing-planner-actions";
@@ -19,7 +22,6 @@ import { addDays, formatIssueDate } from "@/lib/briefing/kst";
 import { DUP_REASON_LABEL, splitSummaries } from "@/lib/briefing/planner";
 import { STOCK_LOW_DAYS } from "@/lib/briefing/publish-engine";
 import { PER_DAY_RANGE, QUEUE_DATE } from "@/lib/briefing/types";
-import { shareInflight } from "@/lib/utils/inflight";
 
 const MAX_PER_DAY = PER_DAY_RANGE.max;
 /** "2026.11.16 (월)" → "11.16 (월)" */
@@ -37,8 +39,10 @@ const shortDate = (d: string) => formatIssueDate(d).slice(5);
  * ③ 발행 예정: 날짜별 묶음. 앱은 논문을 다른 날짜로 옮기지 않는다(지워도 당겨 채우지 않는다) — 옮기는 것은 여기서 직접.
  */
 export function BriefingPlanner() {
-  const [data, setData] = useState<PlannerData | null>(null);
-  const [loadError, setLoadError] = useState(false);
+  const { userId } = useAuth();
+  // 조금 전에 본 것이 있으면 먼저 보여 주고, 뒤에서 항상 새로 읽어 바꾼다. 버튼을 누른 뒤에는 reload 로 다시 읽는다.
+  const { data, error: loadFailed, stale, reload } = useCachedLoad<PlannerData>(screenKey("briefing-planner", userId), fetchPlanner);
+  const loadError = loadFailed !== "";
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -55,23 +59,6 @@ export function BriefingPlanner() {
   const [finderBusy, setFinderBusy] = useState(false);
   /** 직접 붙여넣기 칸을 펼쳤나 */
   const [manualOpen, setManualOpen] = useState(false);
-
-  const reload = useCallback(async () => {
-    try {
-      setData(await fetchPlanner());
-      setLoadError(false);
-    } catch {
-      setLoadError(true);
-    }
-  }, []);
-
-  useEffect(() => {
-    let active = true;
-    shareInflight("briefing-planner", fetchPlanner)
-      .then((d) => { if (active) setData(d); })
-      .catch(() => { if (active) setLoadError(true); });
-    return () => { active = false; };
-  }, []);
 
   const run = async (name: string, fn: () => Promise<void>) => {
     if (busy) return;
@@ -238,6 +225,7 @@ export function BriefingPlanner() {
         </span>
       </div>
 
+      {stale && <StaleNotice />}
       {data.syncError && (
         <p role="alert" className="rounded-xl bg-status-ask-bg px-4 py-3 text-[13px] font-medium text-status-ask">
           예약 상태를 맞추지 못했어요. 화면을 새로 고쳐 주세요.

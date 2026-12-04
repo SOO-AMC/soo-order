@@ -1,19 +1,11 @@
-export const dynamic = "force-dynamic";
-
 import { redirect } from "next/navigation";
-import { createClient, getSessionProfile } from "@/lib/supabase/server";
+import { getSessionProfile } from "@/lib/supabase/server";
 import { ActivityLogList } from "@/components/logs/activity-log-list";
 
 export default async function LogsPage() {
   const { isAdmin } = await getSessionProfile();
   if (!isAdmin) redirect("/orders");
 
-  const supabase = await createClient();
-  const { data: logs } = await supabase
-    .from("activity_logs")
-    .select("id, user_name, category, action, description, created_at")
-    .order("created_at", { ascending: false })
-    .limit(50);
-
-  return <ActivityLogList initialData={logs ?? []} />;
+  // 기록은 화면이 뜬 뒤 브라우저가 읽는다 (여기서도 읽으면 화면 이동이 그만큼 멈춘다)
+  return <ActivityLogList />;
 }

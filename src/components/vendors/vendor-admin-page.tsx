@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { ArrowRight, Building2, Check, ChevronDown, FileText, Link2, Loader2, Merge, Pencil, Plus, Sparkles, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,7 +10,10 @@ import { BackButton } from "@/components/back-button";
 import { UnderlineTabs } from "@/components/list-parts";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { FilterBar, SearchField } from "@/components/workspace/filter-bar";
-import { ListSkeleton, EmptyState } from "@/components/workspace/feedback";
+import { ListSkeleton, EmptyState, StaleNotice } from "@/components/workspace/feedback";
+import { useAuth } from "@/hooks/use-auth";
+import { useCachedLoad } from "@/hooks/use-cached-load";
+import { screenKey } from "@/lib/utils/screen-cache";
 import { cn } from "@/lib/utils";
 import { toKSTDateString } from "@/lib/utils/format";
 import { vendorKey } from "@/lib/utils/vendor-name";
@@ -50,7 +53,9 @@ function RawName({ name }: { name: string }) {
  * - 업체 목록: 업체의 다른 이름·이름 바꾸기·합치기.
  */
 export function VendorAdminPage() {
-  const [dir, setDir] = useState<VendorDirectory | null>(null);
+  const { userId } = useAuth();
+  // 조금 전에 본 목록이 있으면 먼저 보여 주고, 뒤에서 항상 새로 읽어 바꾼다
+  const { data: dir, error: loadError, stale, reload: reloadDir } = useCachedLoad<VendorDirectory>(screenKey("vendor-directory", userId), fetchVendorDirectory);
   const [tab, setTab] = useState<Tab>("cleanup");
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
@@ -74,21 +79,9 @@ export function VendorAdminPage() {
   const [remember, setRemember] = useState(true);
   const [text, setText] = useState("");
 
-  useEffect(() => {
-    let active = true;
-    fetchVendorDirectory()
-      .then((d) => { if (active) setDir(d); })
-      .catch((e) => { if (active) setError(e instanceof Error ? e.message : "불러오지 못했어요."); });
-    return () => { active = false; };
-  }, []);
-
   const reload = async () => {
     clearVendorEvidenceCache();
-    try {
-      setDir(await fetchVendorDirectory());
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "불러오지 못했어요.");
-    }
+    await reloadDir();
   };
 
   /** 버튼 하나 실행: 처리 → 결과 문구 → 목록 다시 읽기 */
@@ -210,7 +203,7 @@ export function VendorAdminPage() {
       <>
         {header}
         <div className="mx-auto max-w-md p-4 md:max-w-2xl lg:max-w-5xl lg:px-6">
-          {error ? <p role="alert" className="rounded-lg bg-status-late-bg px-3 py-2.5 text-sm font-medium text-status-late">{error}</p> : <ListSkeleton rows={8} />}
+          {loadError || error ? <p role="alert" className="rounded-lg bg-status-late-bg px-3 py-2.5 text-sm font-medium text-status-late">{loadError || error}</p> : <ListSkeleton rows={8} />}
         </div>
       </>
     );
@@ -237,6 +230,7 @@ export function VendorAdminPage() {
     <>
       {header}
       <div className="mx-auto max-w-md space-y-3 p-4 md:max-w-2xl lg:max-w-5xl lg:px-6">
+        {stale && <StaleNotice />}
         {error && <p role="alert" className="rounded-lg bg-status-late-bg px-3 py-2.5 text-sm font-medium text-status-late">{error}</p>}
         {notice && (
           <p role="status" className="flex items-start gap-2 rounded-lg bg-status-done-bg px-3 py-2.5 text-sm font-medium text-status-done">

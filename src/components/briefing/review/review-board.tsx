@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, CircleAlert, ClipboardCheck, FileText, Loader2, Minus, Pencil, Plus, RotateCcw, Undo2, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -220,12 +220,12 @@ export function ReviewBoard({
             onSaveCard={async (card) => {
               try {
                 const res = await saveReviewCard(token, cur.id, card);
-                if (!res.ok) return res.error;
+                if (!res.ok) return { error: res.error, warnings: 0 };
                 setNotice(res.data.warnings.length > 0 ? `고쳤어요. 원문과 다를 수 있는 곳이 ${res.data.warnings.length}군데 있어요.` : "고쳤어요. 확인하고 승인해 주세요.");
                 await reload();
-                return null;
+                return { error: null, warnings: res.data.warnings.length };
               } catch {
-                return "저장하지 못했어요. 잠시 뒤 다시 눌러 주세요.";
+                return { error: "저장하지 못했어요. 잠시 뒤 다시 눌러 주세요.", warnings: 0 };
               }
             }}
           />
@@ -300,7 +300,8 @@ function PendingView({
   onNext: () => void;
   onApprove: (date: string | null) => Promise<boolean>;
   onReject: (note: string, replace: boolean) => Promise<boolean>;
-  onSaveCard: (card: PaperCardContent) => Promise<string | null>;
+  /** 저장. error = 사람 말 오류(없으면 null), warnings = 저장한 글에서 원문에 없는 숫자·용어 수 */
+  onSaveCard: (card: PaperCardContent) => Promise<{ error: string | null; warnings: number }>;
   /** 열자마자 고치는 상태로 (관리 탭 "글 고치기") */
   startEditing?: boolean;
 }) {
@@ -314,22 +315,60 @@ function PendingView({
   /** 한 문단형이 아닌 카드(직접 붙여넣은 논문 등)는 예전 고치기 창 */
   const [editOpen, setEditOpen] = useState(() => startEditing && !!card && !canInlineEdit(card));
   /** 카드 위에서 바로 고치기 (inline-card-editor.tsx) */
-  const edit = useInlineCardEdit({ paperId: paper.id, card, onSave: onSaveCard, startEditing });
+  /** 방금 저장한 글의 경고 수 (저장하고 승인이 바로 승인해도 되는지 본다) */
+  const savedWarnings = useRef(0);
+  const saveCard = async (next: PaperCardContent) => {
+    const res = await onSaveCard(next);
+    savedWarnings.current = res.warnings;
+    return res.error;
+  };
+  const edit = useInlineCardEdit({ paperId: paper.id, card, onSave: saveCard, startEditing });
   const draft = edit.draft;
   const editing = edit.editing;
   const [rawOpen, setRawOpen] = useState(startEditing);
+  /** 방금 저장했다 → 승인 칸을 눈에 띄게 (고친 뒤 무엇을 누를지 바로 보이게) */
+  const [justSaved, setJustSaved] = useState(false);
+  const [approving, setApproving] = useState(false);
   const working = !!busy || editing;
   const meta = [paper.sourceUrl ?? "", paper.doi ?? ""];
 
   const startEdit = () => {
+    setJustSaved(false);
     if (edit.start()) setRawOpen(true);
     else if (card) setEditOpen(true);
   };
-  const editBar = (className: string) => <EditSaveBar edit={edit} className={className} />;
+  /**
+   * 저장하고 승인: 고친 글을 저장한 뒤 바로 승인한다 (고친 곳이 없으면 그대로 승인).
+   * 저장한 글에 원문에 없는 숫자·용어가 있으면 승인하지 않고 멈춘다 — 위 안내를 보고 직접 승인을 누르게.
+   */
+  const saveAndApprove = async () => {
+    if (approving) return;
+    setApproving(true);
+    try {
+      if (edit.dirty) {
+        if (!(await edit.save())) return;
+        if (savedWarnings.current > 0) {
+          setJustSaved(true);
+          return;
+        }
+      } else edit.cancel();
+      await onApprove(date);
+    } finally {
+      setApproving(false);
+    }
+  };
+  const editBar = (className: string) => (
+    <EditSaveBar edit={edit} className={className} approve={{ run: saveAndApprove, busy: approving || !!busy }} onSaved={() => setJustSaved(true)} />
+  );
 
   /** 승인 · 고치기 · 빼기 — 휴대폰은 화면 아래에 붙이고(엄지로), PC 는 카드 밑에 둔다 */
   const actionBar = (className: string) => (
-    <div className={cn("space-y-2 rounded-2xl bg-card p-3 ring-1 ring-border", className)}>
+    <div className={cn("space-y-2 rounded-2xl bg-card p-3", justSaved ? "ring-2 ring-primary/50" : "ring-1 ring-border", className)}>
+      {justSaved && (
+        <p role="status" className="flex items-center gap-1.5 text-[13px] font-semibold text-primary">
+          <CheckCircle2 className="size-3.5" /> 저장했어요. {paper.warnings.length > 0 ? "위 안내(원문과 다를 수 있는 곳)를 확인하고" : "내용을 확인하고"} 승인을 눌러 주세요.
+        </p>
+      )}
       <div className="flex flex-wrap items-center gap-2 text-[13px]">
         <CalendarDays className="size-4 text-subtle-foreground" />
         <span className="font-semibold text-subtle-foreground">나갈 날</span>
@@ -453,7 +492,19 @@ function PendingView({
 
       {editing ? editBar("sticky bottom-3 z-10 shadow-lg @[880px]:hidden") : actionBar("sticky bottom-3 z-10 shadow-lg @[880px]:hidden")}
 
-      {card && editOpen && <CardEditDialog open={editOpen} onOpenChange={setEditOpen} card={card} rawText={paper.raw} onSave={onSaveCard} />}
+      {card && editOpen && (
+        <CardEditDialog
+          open={editOpen}
+          onOpenChange={setEditOpen}
+          card={card}
+          rawText={paper.raw}
+          onSave={async (next) => {
+            const error = await saveCard(next);
+            if (!error) setJustSaved(true);
+            return error;
+          }}
+        />
+      )}
     </section>
   );
 }

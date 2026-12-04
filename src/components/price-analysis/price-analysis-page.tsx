@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { ChevronDown, ChevronUp, Loader2, Search, TrendingUp } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
@@ -13,7 +13,10 @@ import { UnderlineTabs } from "@/components/list-parts";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { SavedViews } from "@/components/workspace/saved-views";
 import { FilterBar, SearchField, Segmented } from "@/components/workspace/filter-bar";
-import { ListSkeleton, EmptyState } from "@/components/workspace/feedback";
+import { ListSkeleton, EmptyState, StaleNotice } from "@/components/workspace/feedback";
+import { useAuth } from "@/hooks/use-auth";
+import { SCREEN_CACHE_MS } from "@/hooks/use-cached-load";
+import { readScreenCache, screenKey, writeScreenCache } from "@/lib/utils/screen-cache";
 import { PeriodChip, DateRangeInputs } from "@/components/workspace/period-picker";
 import { COMPARE_LABEL, compareRanges, kstToday, rangeText, type ComparePreset, type DateRange } from "@/lib/utils/period";
 import type { PriceAnalysisResult, PriceAnalysisRow, ItemTrendPoint } from "@/lib/types/invoice";
@@ -85,9 +88,17 @@ export function PriceAnalysisPage() {
   const [a, setA] = useState<DateRange>(() => compareRanges("mom", kstToday()).a);
   const [b, setB] = useState<DateRange>(() => compareRanges("mom", kstToday()).b);
 
-  const [result, setResult] = useState<PriceAnalysisResult | null>(null);
-  const [resultLabel, setResultLabel] = useState("");
-  const [loading, setLoading] = useState(true);
+  // 처음 여는 조건(지난달 → 이번 달 · 전체 업체)의 결과는 기억해 뒀다가 다시 열 때 먼저 보여 주고, 뒤에서 새로 읽어 바꾼다
+  const { userId } = useAuth();
+  const [firstRanges] = useState(() => compareRanges("mom", kstToday()));
+  const firstKey = screenKey(`price-analysis:${firstRanges.a.start}:${firstRanges.a.end}:${firstRanges.b.start}:${firstRanges.b.end}`, userId);
+  const [remembered] = useState(() => readScreenCache<PriceAnalysisResult>(firstKey, SCREEN_CACHE_MS));
+  const [stale, setStale] = useState(false);
+  /** 직접 분석을 눌렀다 — 뒤늦게 온 첫 화면 결과가 그 결과를 덮지 않게 */
+  const userQueried = useRef(false);
+  const [result, setResult] = useState<PriceAnalysisResult | null>(remembered);
+  const [resultLabel, setResultLabel] = useState(() => (remembered ? `전체 업체 · A ${rangeText(firstRanges.a)}  →  B ${rangeText(firstRanges.b)}` : ""));
+  const [loading, setLoading] = useState(!remembered);
   const [error, setError] = useState("");
   const [rowView, setRowView] = useState<RowView>("all");
   /** 줄 순서: impact = 이번 기간에 가격 변화로 더 낸(덜 낸) 금액이 큰 순, pct = 변화율 순 */
@@ -117,19 +128,22 @@ export function PriceAnalysisPage() {
   // 처음 열면 "지난달 → 이번 달"을 바로 보여 준다 (빈 화면에서 분석 버튼을 찾지 않게)
   useEffect(() => {
     let active = true;
-    const r = compareRanges("mom", today);
+    const r = firstRanges;
     shareInflight(`price-analysis:${r.a.start}:${r.a.end}:${r.b.start}:${r.b.end}`, () =>
       fetchPriceAnalysis({ aStart: r.a.start, aEnd: r.a.end, bStart: r.b.start, bEnd: r.b.end, vendorId: null }),
     )
       .then((res) => {
-        if (!active) return;
+        writeScreenCache(firstKey, res);
+        if (!active || userQueried.current) return;
         setResult(res);
         setResultLabel(`전체 업체 · A ${rangeText(r.a)}  →  B ${rangeText(r.b)}`);
       })
-      .catch(() => {})
-      .finally(() => { if (active) setLoading(false); });
+      .catch(() => {
+        if (active && !userQueried.current && remembered) setStale(true);
+      })
+      .finally(() => { if (active && !userQueried.current) setLoading(false); });
     return () => { active = false; };
-  }, [today]);
+  }, [firstRanges, firstKey, remembered]);
 
   const vendorOptions = vendors.map((v) => ({ value: v.id, label: v.name, keywords: v.name }));
   const vendorName = vendorId ? vendors.find((v) => v.id === vendorId)?.name ?? "업체" : "전체 업체";
@@ -173,6 +187,8 @@ export function PriceAnalysisPage() {
       setError("A·B 두 기간의 시작일과 종료일을 모두 정해 주세요.");
       return;
     }
+    userQueried.current = true;
+    setStale(false);
     setLoading(true);
     setError("");
     setExpanded(null);
@@ -267,6 +283,7 @@ export function PriceAnalysisPage() {
       />
 
       <div className="mx-auto max-w-md space-y-3 p-4 md:max-w-2xl lg:max-w-6xl lg:px-6">
+        {stale && <StaleNotice />}
         {error && (
           <p role="alert" className="rounded-lg bg-status-late-bg px-3 py-2.5 text-sm font-medium text-status-late">
             {error}

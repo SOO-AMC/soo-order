@@ -17,7 +17,7 @@ import { useShortcuts } from "@/hooks/use-shortcuts";
 import { ListSkeleton, EmptyState } from "@/components/workspace/feedback";
 import { createClient } from "@/lib/supabase/client";
 import { getLastVendors } from "@/lib/orders/last-vendors";
-import { readScreenCache, screenKey, writeScreenCache } from "@/lib/utils/screen-cache";
+import { LIST_CACHE_MS, readScreenCache, screenKey, writeScreenCache } from "@/lib/utils/screen-cache";
 import { cn } from "@/lib/utils";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
@@ -82,9 +82,6 @@ function withRo(name: string) {
 function shiftDay(dayKST: string, n: number) {
   return toKSTDateString(new Date(new Date(`${dayKST}T12:00:00+09:00`).getTime() - n * 86400000).toISOString());
 }
-
-/** 기억해 둔 목록을 먼저 보여 줄 수 있는 시간 — 이보다 묵었으면 빈 틀에서 새로 읽는다 */
-const LIST_CACHE_MS = 5 * 60_000;
 
 export function OrderList({
   initialPriceData,

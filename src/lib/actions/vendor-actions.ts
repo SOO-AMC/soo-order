@@ -73,20 +73,27 @@ export async function fetchVendorOptions(): Promise<VendorOption[]> {
 /** 업체 목록 + 정리할 이름 */
 export async function fetchVendorDirectory(): Promise<VendorDirectory> {
   const { supabase } = await requireAdmin();
-  const [vendors, aliases] = await Promise.all([loadVendors(supabase), loadAliases(supabase)]);
+  // 네 조회를 같이 보낸다 (차례로 보내면 왕복 네 번 — 화면이 1~2초 늦게 떴다, 2026-12-04).
+  // 명세서 조회가 실패해도 "아직 준비 안 됨" 판정이 먼저라, 오류는 값으로 받아 뒤에서 던진다.
+  const [vendors, aliases, usageRes, invoicesOrError] = await Promise.all([
+    loadVendors(supabase),
+    loadAliases(supabase),
+    supabase.rpc("order_vendor_usage"),
+    fetchAllPages<{ vendor_id: string | null }>(
+      (from, to) => supabase.from("invoices").select("vendor_id").order("id").range(from, to),
+      { label: "명세서 목록", ahead: 2 },
+    ).catch((e: unknown) => (e instanceof Error ? e : new Error("명세서 목록을 불러오지 못했어요."))),
+  ]);
   if (aliases == null) return { ready: false, vendors: [], unlinked: [] };
 
-  const usageRes = await supabase.rpc("order_vendor_usage");
   if (usageRes.error) {
     if (isMissing(usageRes.error)) return { ready: false, vendors: [], unlinked: [] };
     throw new Error(`주문의 업체 이름을 불러오지 못했어요: ${usageRes.error.message}`);
   }
   const usage = (usageRes.data ?? []) as UsageRow[];
 
-  const invoices = await fetchAllPages<{ vendor_id: string | null }>(
-    (from, to) => supabase.from("invoices").select("vendor_id").order("id").range(from, to),
-    { label: "명세서 목록" },
-  );
+  if (invoicesOrError instanceof Error) throw invoicesOrError;
+  const invoices = invoicesOrError;
   const invoiceCount = new Map<string, number>();
   for (const i of invoices) if (i.vendor_id) invoiceCount.set(i.vendor_id, (invoiceCount.get(i.vendor_id) ?? 0) + 1);
 

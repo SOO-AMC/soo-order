@@ -28,10 +28,24 @@ import {
   countActiveFilters,
   parseSearchParams,
 } from "@/lib/utils/search-params";
-import { PAGE_SIZE } from "@/lib/queries/search-orders";
-import { searchOrders, fetchPersonNames } from "@/lib/actions/search-action";
+import { PAGE_SIZE, fetchSearchOrders } from "@/lib/queries/search-orders";
+import { fetchPersonNames } from "@/lib/actions/search-action";
 import { exportFilteredOrders } from "@/lib/actions/export-orders";
+import { createClient } from "@/lib/supabase/client";
 import { shareInflight } from "@/lib/utils/inflight";
+import { LIST_CACHE_MS, readScreenCache, screenKey, writeScreenCache } from "@/lib/utils/screen-cache";
+
+/**
+ * 조금 전 조회 결과 기억 — 같은 조건으로 다시 열면 먼저 보여 주고 뒤에서 새로 읽어 바꾼다.
+ * 조건마다 쌓지 않고 두 칸만 쓴다: 조건 없는 첫 화면 · 마지막으로 본 조건 (검색어를 칠 때마다 다른 화면의 기억을 밀어내지 않게).
+ */
+type SearchResult = { orders: OrderWithRequester[]; totalCount: number };
+type RememberedSearch = { filter: string; result: SearchResult };
+const searchSlot = (filter: string, userId: string | null) => screenKey(filter === "" ? "search-default" : "search-last", userId);
+function readSearch(filter: string, userId: string | null): SearchResult | null {
+  const hit = readScreenCache<RememberedSearch>(searchSlot(filter, userId), LIST_CACHE_MS);
+  return hit && hit.filter === filter ? hit.result : null;
+}
 
 /** 직원 이름 목록 — 거의 안 바뀌므로 브라우저가 10분 기억한다 */
 let personNamesCache: { at: number; names: string[] } | null = null;
@@ -69,9 +83,15 @@ const at = (iso: string | null | undefined) =>
     : undefined;
 
 export function SearchList() {
-  const { isAdmin } = useAuth();
+  const { isAdmin, userId } = useAuth();
   const [personNames, setPersonNames] = useState<string[]>(() => personNamesCache?.names ?? []);
   const searchParams = useSearchParams();
+  /** 이 주소의 조건으로 조금 전에 본 결과 (있으면 빈 틀 없이 바로 보여 준다) */
+  const [remembered] = useState(() => {
+    const obj: Record<string, string> = {};
+    searchParams.forEach((v, k) => { obj[k] = v; });
+    return readSearch(filtersToSearchString(parseSearchParams(obj)), userId);
+  });
   const [sheetOpen, setSheetOpen] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [showExportOverlay, setShowExportOverlay] = useState(false);
@@ -82,25 +102,38 @@ export function SearchList() {
 
   const [filters, setFilters] = useState<SearchFilters>(defaultFilters);
   const [searchInput, setSearchInput] = useState("");
-  const [orders, setOrders] = useState<OrderWithRequester[]>([]);
-  const [totalCount, setTotalCount] = useState(0);
-  const [isLoading, setIsLoading] = useState(true);
+  const [orders, setOrders] = useState<OrderWithRequester[]>(remembered?.orders ?? []);
+  const [totalCount, setTotalCount] = useState(remembered?.totalCount ?? 0);
+  const [isLoading, setIsLoading] = useState(!remembered);
+  /** 보낸 조회 번호 — 늦게 온 예전 답이 새 조건의 답을 덮지 않게 */
+  const seq = useRef(0);
   const filtersRef = useRef(filters);
   useEffect(() => {
     filtersRef.current = filters;
   }, [filters]);
 
   // 데이터 fetch
+  // 주문은 로그인한 직원 누구나 읽을 수 있는 자료(RLS)라 브라우저가 직접 읽는다 — 서버 호출은 다른 호출 뒤에 줄을 선다
   const fetchData = useCallback(async (f: SearchFilters) => {
-    setIsLoading(true);
+    const mine = ++seq.current;
+    const filter = filtersToSearchString(f);
+    const hit = readSearch(filter, userId);
+    if (hit) {
+      setOrders(hit.orders);
+      setTotalCount(hit.totalCount);
+    }
+    setIsLoading(!hit);
     try {
-      const result = await searchOrders(f);
+      const result = await fetchSearchOrders(createClient(), f);
+      if (mine !== seq.current) return;
+      // 빈 결과는 기억하지 않는다 (읽지 못했을 때도 빈 목록이 온다)
+      if (result.orders.length > 0) writeScreenCache<RememberedSearch>(searchSlot(filter, userId), { filter, result });
       setOrders(result.orders);
       setTotalCount(result.totalCount);
     } finally {
-      setIsLoading(false);
+      if (mine === seq.current) setIsLoading(false);
     }
-  }, []);
+  }, [userId]);
 
   // 필터 변경 → fetch + URL 동기화
   const applyFilters = useCallback(

@@ -1,13 +1,8 @@
 "use server";
 
 import { requireUser } from "@/lib/supabase/server";
-import { fetchSearchOrders } from "@/lib/queries/search-orders";
-import type { SearchFilters } from "@/lib/utils/search-params";
 
-export async function searchOrders(filters: SearchFilters) {
-  const { supabase } = await requireUser();
-  return fetchSearchOrders(supabase, filters);
-}
+// 주문 조회(목록)는 화면이 브라우저용 Supabase 로 직접 읽는다 — lib/queries/search-orders.ts (2026-12-04 속도 개선)
 
 export async function fetchPersonNames(): Promise<string[]> {
   const { supabase } = await requireUser();
