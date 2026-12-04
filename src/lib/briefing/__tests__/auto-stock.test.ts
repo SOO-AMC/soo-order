@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { prefindPlan, stockTarget } from "../auto-stock";
+import { daysToCover, prefindPlan, shortageTarget, stockTarget } from "../auto-stock";
+import { buildRefillMessage, buildReviewMessage } from "../review-stock";
 
 describe("미리 찾기 건수", () => {
   it("하루 1건이면 7일치 = 7건을 채운다", () => {
@@ -23,5 +24,54 @@ describe("미리 찾기 건수", () => {
   it("하루 건수가 늘면 목표도 는다", () => {
     expect(stockTarget(2)).toBe(14);
     expect(prefindPlan({ perDay: 2, total: 0, byCategory: {} })).toHaveLength(14);
+  });
+});
+
+describe("빠진 만큼 채우기 (이번 주기에 남은 날만큼)", () => {
+  // 2026-12-07 = 월요일 (한국시간)
+  const kst = (s: string) => new Date(`${s}+09:00`);
+
+  it("월요일 오후에는 화요일~다음 월요일 7일", () => {
+    expect(daysToCover(kst("2026-12-07T14:00:00"))).toBe(7);
+    expect(shortageTarget(1, kst("2026-12-07T14:00:00"))).toBe(7);
+  });
+
+  it("날마다 하루씩 줄어든다 — 나가서 줄어드는 것은 모자란 게 아니다", () => {
+    expect(daysToCover(kst("2026-12-08T14:00:00"))).toBe(6); // 화 오후: 수~월
+    expect(daysToCover(kst("2026-12-10T14:00:00"))).toBe(4); // 목 오후: 금~월
+    expect(daysToCover(kst("2026-12-13T14:00:00"))).toBe(1); // 일 오후: 월
+  });
+
+  it("그날 08:30 전이면 오늘도 센다", () => {
+    expect(daysToCover(kst("2026-12-08T07:00:00"))).toBe(7); // 화 아침: 화~월
+    expect(daysToCover(kst("2026-12-07T05:00:00"))).toBe(1); // 월 새벽: 월 (7건 채우기는 월요일 루틴이 한다)
+  });
+
+  it("목요일 오후에 4건 있으면 그대로, 원장님이 2건 빼서 2건이면 2건만 다시 찾는다", () => {
+    const now = kst("2026-12-10T14:00:00");
+    const target = shortageTarget(1, now);
+    expect(prefindPlan({ perDay: 1, total: 4, byCategory: {}, target })).toEqual([]);
+    expect(prefindPlan({ perDay: 1, total: 2, byCategory: {}, target })).toHaveLength(2);
+    // 같은 날 "7건이 되도록"이면 5건을 찾는다 — 날마다 누르는 버튼에 쓰면 안 되는 이유
+    expect(prefindPlan({ perDay: 1, total: 2, byCategory: {} })).toHaveLength(5);
+  });
+});
+
+describe("원장님께 보내는 글", () => {
+  const link = "https://example.test/review/abc";
+
+  it("검수 알림: 검수할 게 없으면 보내지 않는다", () => {
+    expect(buildReviewMessage({ pending: 0, scheduledDays: 3 }, link)).toBeNull();
+    expect(buildReviewMessage({ pending: 5, scheduledDays: 0 }, link)).toContain("검수할 논문 5건이 있어요");
+  });
+
+  it("다시 채움 알림: 새로 넣은 게 있을 때만, 몇 건 넣었고 모두 몇 건인지", () => {
+    expect(buildRefillMessage({ added: 0, pending: 4, scheduledDays: 2 }, link)).toBeNull();
+    expect(buildRefillMessage({ added: 2, pending: 0, scheduledDays: 2 }, link)).toBeNull();
+    const text = buildRefillMessage({ added: 2, pending: 4, scheduledDays: 2 }, link)!;
+    expect(text.split(String.fromCharCode(10))[0]).toBe("[공부합시다] 부족한 만큼 논문 2건을 새로 넣었어요.");
+    expect(text).toContain("모두 4건");
+    expect(text).toContain("2일치가 예약");
+    expect(text.endsWith(link)).toBe(true);
   });
 });

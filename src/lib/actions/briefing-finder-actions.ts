@@ -5,7 +5,7 @@ import { requireAdmin } from "@/lib/supabase/server";
 import { logActivity } from "@/lib/utils/activity-log";
 import { findIntoQueue, type QueueFindOk } from "@/lib/briefing/finder/queue-find";
 import { isFindCategory, type FindCategory } from "@/lib/briefing/finder/sources";
-import { prefindPlan, stockTarget } from "@/lib/briefing/auto-stock";
+import { prefindPlan, shortageTarget, stockTarget } from "@/lib/briefing/auto-stock";
 import { loadPlanConfig } from "@/lib/briefing/plan-sync";
 import { readStock } from "@/lib/briefing/review-stock";
 import { CATEGORY_LABEL } from "@/lib/briefing/schema";
@@ -28,13 +28,15 @@ export type FoundPaper = QueueFindOk;
  * 모자란 만큼 채우기: "검수 대기 + 승인했고 안 나간 것"이 7일 × 하루 건수보다 적으면 모자란 만큼, 적은 분야부터(auto-stock.ts).
  * 찾지는 않고 어느 분야를 몇 번 찾을지만 돌려준다 — 화면이 분야마다 findBriefingPaper 를 차례로 부른다(한 번의 호출이 길어지지 않게).
  */
-export async function prefindCategories(): Promise<FinderResult<{ have: number; target: number; categories: FindCategory[] }>> {
+export async function prefindCategories(mode: "week" | "shortage" = "week"): Promise<FinderResult<{ have: number; target: number; categories: FindCategory[] }>> {
   const { supabase } = await requireAdmin();
   const config = await loadPlanConfig(supabase);
   if (!config.ready) return { ok: false, error: "아직 준비되지 않았어요." };
   const s = await readStock(supabase);
   const have = s.pending + s.approved;
-  return { ok: true, data: { have, target: stockTarget(config.settings.perDay), categories: prefindPlan({ perDay: config.settings.perDay, total: have, byCategory: s.byCategory }) } };
+  // week = 7일치가 되도록(월요일) · shortage = 이번 주기에 남은 날만큼(주중에 빠진 것만 다시 채운다)
+  const target = mode === "shortage" ? shortageTarget(config.settings.perDay) : stockTarget(config.settings.perDay);
+  return { ok: true, data: { have, target, categories: prefindPlan({ perDay: config.settings.perDay, total: have, byCategory: s.byCategory, target }) } };
 }
 
 /** 한 분야의 논문을 찾아 검수 대기에 넣는다. replacePaperId 가 있으면 그 논문(아직 검수 전)을 다른 논문으로 바꾼다 */

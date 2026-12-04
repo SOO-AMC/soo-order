@@ -89,11 +89,12 @@ export function AutoFinder({
     return ok;
   };
 
-  const fill = async () => {
+  /** week = 7건이 되도록(월요일) · shortage = 이번 주에 빠진 만큼만(주중) */
+  const fill = async (mode: "week" | "shortage" = "week") => {
     if (working) return;
     setFillNote("");
     try {
-      const res = await prefindCategories();
+      const res = await prefindCategories(mode);
       if (!res.ok) return setFillNote(res.error);
       const { have, target, categories } = res.data;
       if (categories.length === 0) return setFillNote(`이미 충분해요. 검수 대기 + 승인 예정 ${have}건 (목표 ${target}건)`);
@@ -169,9 +170,13 @@ export function AutoFinder({
       </ul>
 
       <div className="mt-3 flex flex-wrap items-center gap-3">
-        <Button className="h-11 rounded-xl px-5 text-[15px] font-bold" disabled={working} onClick={fill} aria-label="모자란 만큼 채우기">
+        <Button className="h-11 rounded-xl px-5 text-[15px] font-bold" disabled={working} onClick={() => fill("week")} aria-label="모자란 만큼 채우기">
           {busy ? <Loader2 className="size-5 animate-spin" /> : <PackagePlus className="size-5" />}
           모자란 만큼 채우기
+        </Button>
+        <Button variant="outline" className="h-11 rounded-xl px-4 text-[14px] font-semibold" disabled={working} onClick={() => fill("shortage")} aria-label="빠진 만큼 채우기">
+          {busy ? <Loader2 className="size-4 animate-spin" /> : <PackagePlus className="size-4" />}
+          빠진 만큼 채우기
         </Button>
         <Button variant="outline" className="h-11 rounded-xl px-4 text-[14px] font-semibold" disabled={working} onClick={() => run(FIND_CATEGORIES.map((category) => ({ category })))}>
           {busy ? <Loader2 className="size-4 animate-spin" /> : <Search className="size-4" />}
@@ -181,6 +186,8 @@ export function AutoFinder({
       </div>
       <p className="mt-2 text-[13px] text-muted-foreground">
         모자란 만큼 채우기 = 검수 대기 + 승인 예정이 &quot;일주일치&quot;(하루 1건이면 7건)가 되도록 적은 분야부터 고르게 찾아요. 1건에 30초쯤 걸려요. Aside 루틴이 월요일 아침 이 버튼을 눌러요.
+        <br />
+        빠진 만큼 채우기 = 검수에서 빼서 이번 주(다음 월요일까지) 나갈 논문이 모자랄 때만 그 차이만큼 찾아요. 날마다 1건씩 나가며 줄어드는 것은 채우지 않아요. Aside 루틴이 매일 이 버튼을 누르고, 새로 넣은 게 있으면 원장님께 알려요.
       </p>
       {fillNote && (
         <p role="status" data-fill-result className="mt-2 text-[13px] font-semibold text-status-doing">
