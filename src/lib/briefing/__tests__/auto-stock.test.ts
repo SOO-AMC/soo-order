@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { daysToCover, prefindPlan, shortageTarget, stockTarget } from "../auto-stock";
+import { daysToCover, prefindPlan, shortageTarget, stockTarget, weekTarget } from "../auto-stock";
 import { buildRefillMessage, buildReviewMessage } from "../review-stock";
 
 describe("미리 찾기 건수", () => {
@@ -44,7 +44,23 @@ describe("빠진 만큼 채우기 (이번 주기에 남은 날만큼)", () => {
 
   it("그날 08:30 전이면 오늘도 센다", () => {
     expect(daysToCover(kst("2026-12-08T07:00:00"))).toBe(7); // 화 아침: 화~월
-    expect(daysToCover(kst("2026-12-07T05:00:00"))).toBe(1); // 월 새벽: 월 (7건 채우기는 월요일 루틴이 한다)
+    expect(daysToCover(kst("2026-12-07T05:00:00"))).toBe(1); // 월 새벽: 월 (한 주 채우기는 월요일 루틴이 한다)
+  });
+
+  it("월요일 새벽 채우기는 8건(오늘 아침 1건 + 화~다음 월 7건) — 08:30 뒤에 누르면 7건", () => {
+    expect(weekTarget(1, kst("2026-12-07T05:00:00"))).toBe(8);
+    expect(weekTarget(1, kst("2026-12-07T08:29:00"))).toBe(8);
+    expect(weekTarget(1, kst("2026-12-07T08:30:00"))).toBe(7);
+    expect(weekTarget(2, kst("2026-12-07T05:00:00"))).toBe(16);
+  });
+
+  it("새벽에 8건으로 채우면 그날 오후에 더 채울 게 없다 — 원장님께 알림이 한 번만 간다", () => {
+    const dawn = kst("2026-12-07T05:00:00");
+    // 지난주에 승인해 둔 오늘 것 1건만 남은 월요일 새벽 → 7건을 새로 찾는다
+    expect(prefindPlan({ perDay: 1, total: 1, byCategory: {}, target: weekTarget(1, dawn) })).toHaveLength(7);
+    // 08:30 에 1건이 나가 7건이 남은 오후
+    const afternoon = kst("2026-12-07T14:00:00");
+    expect(prefindPlan({ perDay: 1, total: 7, byCategory: {}, target: shortageTarget(1, afternoon) })).toEqual([]);
   });
 
   it("목요일 오후에 4건 있으면 그대로, 원장님이 2건 빼서 2건이면 2건만 다시 찾는다", () => {
