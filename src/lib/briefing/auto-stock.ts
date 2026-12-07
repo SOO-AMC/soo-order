@@ -64,3 +64,13 @@ export function prefindPlan(input: { perDay: number; total: number; byCategory: 
   }
   return out;
 }
+
+/**
+ * 한 자리를 채울 때 찾아볼 분야 순서 (2026-12-07 사용자 결정): 계획한 분야 먼저, 거기서 못 찾으면 지금 가장 적은 다른 분야부터.
+ * 12-07 오후 "빠진 만큼 채우기"가 내과 1건을 못 찾고 그대로 끝나 다음 월요일 자리가 비었다 — 분야를 맞추는 것보다 날을 비우지 않는 게 먼저다.
+ * 이번에 이미 못 찾은 분야(skip)는 다시 찾지 않는다(같은 이유로 또 실패하고, 한 번에 30초~1분 넘게 걸린다).
+ */
+export function fillOrder(planned: FindCategory, byCategory: Partial<Record<FindCategory, number>>, skip: readonly FindCategory[] = []): FindCategory[] {
+  const others = FIND_CATEGORIES.filter((c) => c !== planned).sort((a, b) => (byCategory[a] ?? 0) - (byCategory[b] ?? 0));
+  return [planned, ...others].filter((c) => !skip.includes(c));
+}

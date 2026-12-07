@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { daysToCover, prefindPlan, shortageTarget, stockTarget, weekTarget } from "../auto-stock";
+import { daysToCover, fillOrder, prefindPlan, shortageTarget, stockTarget, weekTarget } from "../auto-stock";
 import { buildRefillMessage, buildReviewMessage } from "../review-stock";
 
 describe("미리 찾기 건수", () => {
@@ -24,6 +24,20 @@ describe("미리 찾기 건수", () => {
   it("하루 건수가 늘면 목표도 는다", () => {
     expect(stockTarget(2)).toBe(14);
     expect(prefindPlan({ perDay: 2, total: 0, byCategory: {} })).toHaveLength(14);
+  });
+});
+
+describe("못 찾은 분야 대신 다른 분야로", () => {
+  it("계획한 분야 먼저, 그다음은 지금 가장 적은 분야부터", () => {
+    // 2026-12-07 14:00: 내과 1 · 외과 1 · 영상 2 · 응급 1 에서 내과를 못 찾았다 → 외과·응급(같으면 앞 분야) → 영상
+    expect(fillOrder("internal", { internal: 1, surgery: 1, imaging: 2, emergency: 1 })).toEqual(["internal", "surgery", "emergency", "imaging"]);
+    expect(fillOrder("imaging", { internal: 3, emergency: 1 })).toEqual(["imaging", "surgery", "emergency", "internal"]);
+  });
+
+  it("이번에 이미 못 찾은 분야는 다시 찾지 않는다", () => {
+    expect(fillOrder("internal", {}, ["internal"])).toEqual(["surgery", "imaging", "emergency"]);
+    expect(fillOrder("surgery", { imaging: 0, emergency: 2 }, ["internal", "emergency"])).toEqual(["surgery", "imaging"]);
+    expect(fillOrder("internal", {}, ["internal", "surgery", "imaging", "emergency"])).toEqual([]);
   });
 });
 

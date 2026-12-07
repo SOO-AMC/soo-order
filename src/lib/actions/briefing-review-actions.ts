@@ -336,7 +336,10 @@ export async function rejectReviewPaper(token: string | null, paperId: string, n
       try {
         const res = await findIntoQueue(createAdminClient(), { category, userId: r.userId });
         if (res.ok) log(r, "review_replace", `뺀 논문 대신 같은 분야 새 후보: ${res.data.paper.headline ?? ""}`);
-        else console.error("[briefing] 대체 후보 찾기 실패:", res.error);
+        else {
+          console.error("[briefing] 대체 후보 찾기 실패:", res.error);
+          log(r, "review_replace_failed", `뺀 논문 대신 같은 분야 새 후보를 찾지 못함: ${res.error}`);
+        }
       } catch (e) {
         console.error("[briefing] 대체 후보 찾기 오류:", e instanceof Error ? e.message : e);
       }

@@ -5,6 +5,7 @@ import { CheckCircle2, CircleAlert, ExternalLink, Loader2, PackagePlus, Plus, Re
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { findBriefingPaper, prefindCategories } from "@/lib/actions/briefing-finder-actions";
+import { fillOrder } from "@/lib/briefing/auto-stock";
 import { FIND_CATEGORIES, RECENT_DAYS, type FindCategory } from "@/lib/briefing/finder/sources";
 import { CATEGORY_LABEL } from "@/lib/briefing/schema";
 
@@ -42,13 +43,14 @@ export function AutoFinder({
   const working = busy || disabled;
   const setRow = (c: FindCategory, patch: Partial<Row>) => setRows((r) => ({ ...r, [c]: { ...r[c], ...patch } }));
 
-  const findOne = async (category: FindCategory, replaceId?: string) => {
+  /** 찾았으면 null, 못 찾았으면 그 이유 */
+  const findOne = async (category: FindCategory, replaceId?: string): Promise<string | null> => {
     setRow(category, { working: true, error: "" });
     try {
       const res = await findBriefingPaper(category, replaceId ?? null);
       if (!res.ok) {
         setRow(category, { working: false, error: res.error });
-        return false;
+        return res.error;
       }
       const d = res.data;
       const item: Found = {
@@ -63,30 +65,33 @@ export function AutoFinder({
         const list = replaceId ? r[category].found.map((f) => (f.paperId === replaceId ? item : f)) : [...r[category].found, item];
         return { ...r, [category]: { working: false, error: "", found: list } };
       });
-      return true;
+      return null;
     } catch {
-      setRow(category, { working: false, error: "처리하지 못했어요. 다시 눌러 주세요." });
-      return false;
+      const error = "처리하지 못했어요. 다시 눌러 주세요.";
+      setRow(category, { working: false, error });
+      return error;
     }
   };
 
-  const run = async (list: { category: FindCategory; replaceId?: string }[], onStep?: (done: number, ok: number) => void) => {
-    if (working || list.length === 0) return 0;
+  /** 찾는 동안 다른 버튼을 막고, 끝나면 목록을 새로 읽는다 */
+  const whileBusy = async <T,>(job: () => Promise<T>): Promise<T> => {
     setBusy(true);
     onBusyChange(true);
-    let ok = 0;
     try {
-      let done = 0;
-      for (const item of list) {
-        if (await findOne(item.category, item.replaceId)) ok++;
-        onStep?.(++done, ok);
-      }
+      const out = await job();
       await onChanged();
+      return out;
     } finally {
       setBusy(false);
       onBusyChange(false);
     }
-    return ok;
+  };
+
+  const run = async (list: { category: FindCategory; replaceId?: string }[]) => {
+    if (working || list.length === 0) return;
+    await whileBusy(async () => {
+      for (const item of list) await findOne(item.category, item.replaceId);
+    });
   };
 
   /** week = 7일치가 되도록(월요일 새벽이면 오늘 것까지 8건) · shortage = 이번 주에 빠진 만큼만(주중) */
@@ -99,11 +104,37 @@ export function AutoFinder({
       const { have, target, categories } = res.data;
       if (categories.length === 0) return setFillNote(`이미 충분해요. 검수 대기 + 승인 예정 ${have}건 (목표 ${target}건)`);
       setFillNote(`${categories.length}건 찾는 중… (지금 ${have}건, 목표 ${target}건)`);
-      const ok = await run(
-        categories.map((category) => ({ category })),
-        (done) => done < categories.length && setFillNote(`찾는 중… ${done}/${categories.length}건 (1건에 30초쯤, 끝나면 이 줄이 "채우기 끝"으로 바뀌어요)`)
-      );
-      setFillNote(`채우기 끝: ${ok}건을 검수 대기에 넣었어요${ok < categories.length ? ` (${categories.length - ok}건은 못 찾았어요)` : ""}.`);
+      const counts = { ...res.data.byCategory };
+      /** 이번에 못 찾은 분야와 그 이유 — 그 분야는 다시 찾지 않고 다른 분야로 자리를 채운다(fillOrder) */
+      const failed = new Map<FindCategory, string>();
+      const ok = await whileBusy(async () => {
+        let found = 0;
+        for (const [i, planned] of categories.entries()) {
+          for (const c of fillOrder(planned, counts, [...failed.keys()])) {
+            const error = await findOne(c);
+            if (error) {
+              failed.set(c, error);
+              continue;
+            }
+            counts[c] = (counts[c] ?? 0) + 1;
+            found++;
+            break;
+          }
+          // 네 분야 모두 못 찾았으면 남은 자리도 못 채운다
+          if (failed.size === FIND_CATEGORIES.length) break;
+          if (i + 1 < categories.length) setFillNote(`찾는 중… ${i + 1}/${categories.length}건 (1건에 30초쯤, 끝나면 이 줄이 "채우기 끝"으로 바뀌어요)`);
+        }
+        return found;
+      });
+      const short = (c: FindCategory) => CATEGORY_LABEL[c].ko.replace("·중환자", "");
+      const missed = categories.length - ok;
+      const tail =
+        missed > 0
+          ? ` (${missed}건은 못 찾았어요 — ${[...failed].map(([c, error]) => `${short(c)}: ${error}`).join(" / ")})`
+          : failed.size > 0
+            ? ` (${[...failed.keys()].map(short).join("·")} 분야는 못 찾아 다른 분야로 채웠어요)`
+            : "";
+      setFillNote(`채우기 끝: ${ok}건을 검수 대기에 넣었어요${tail}.`);
     } catch {
       setFillNote("채우지 못했어요. 잠시 뒤 다시 눌러 주세요.");
     }
@@ -185,7 +216,7 @@ export function AutoFinder({
         <span className="text-[13px] text-muted-foreground">PubMed에 등록된 논문만 고르고, 출처는 PubMed 정보 그대로 적어요.</span>
       </div>
       <p className="mt-2 text-[13px] text-muted-foreground">
-        모자란 만큼 채우기 = 검수 대기 + 승인 예정이 &quot;일주일치&quot;(하루 1건이면 7건, 오늘 아침 것이 아직 안 나갔으면 그것까지 8건)가 되도록 적은 분야부터 고르게 찾아요. 1건에 30초쯤 걸려요. Aside 루틴이 월요일 새벽 이 버튼을 눌러요.
+        모자란 만큼 채우기 = 검수 대기 + 승인 예정이 &quot;일주일치&quot;(하루 1건이면 7건, 오늘 아침 것이 아직 안 나갔으면 그것까지 8건)가 되도록 적은 분야부터 고르게 찾아요. 한 분야에서 못 찾으면 다른 분야로 그 자리를 채워요. 1건에 30초쯤 걸려요. Aside 루틴이 월요일 새벽 이 버튼을 눌러요.
         <br />
         빠진 만큼 채우기 = 검수에서 빼서 이번 주(다음 월요일까지) 나갈 논문이 모자랄 때만 그 차이만큼 찾아요. 날마다 1건씩 나가며 줄어드는 것은 채우지 않아요. Aside 루틴이 매일 이 버튼을 누르고, 새로 넣은 게 있으면 원장님께 알려요.
       </p>
