@@ -67,7 +67,7 @@ export async function findIntoQueue(sb: SupabaseClient, opts: { category: FindCa
     const reason = found.reason === "no-candidates" ? "no-candidates" : found.reason === "search-failed" ? "search-failed" : "failed";
     const msg =
       reason === "no-candidates"
-        ? `최근 ${RECENT_DAYS}일 안에 아직 쓰지 않은 ${label} 논문을 찾지 못했어요.`
+        ? `최근 ${RECENT_DAYS}일 안에 아직 쓰지 않은 ${label} 증례·실험 논문을 찾지 못했어요.`
         : reason === "search-failed"
           ? "논문 데이터베이스(PubMed)에 연결하지 못했어요. 잠시 뒤 다시 눌러 주세요."
           : "카드를 만들지 못했어요. 다시 눌러 주세요.";

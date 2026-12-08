@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { chooseByRule, chooseCandidate } from "../finder/choose";
 import { findPaper } from "../finder/find-paper";
 import type { FetchLike } from "../finder/pubmed";
-import { autoMemo, buildQuery, candidateRawText, candidateSource, excludeUsed, parseAutoMemo, parsePubmedXml, shortAuthors, type Candidate } from "../finder/sources";
+import { autoMemo, buildQuery, candidateRawText, candidateSource, excludeUsed, isSecondaryTitle, parseAutoMemo, parsePubmedXml, shortAuthors, type Candidate } from "../finder/sources";
 import { parseCard } from "../schema";
 
 const ABSTRACT =
@@ -64,6 +64,9 @@ describe("검색식", () => {
     expect(q).toContain("hasabstract");
     expect(q).toMatch(/NOT \(comment\[pt\]/);
   });
+  it("종설·메타분석·지침은 검색에서 뺀다 — 증례 보고는 남긴다", () => {
+    for (const kind of ["vet", "human"] as const) expect(buildQuery("internal", kind)).toMatch(/NOT \(\(review\[pt\] OR .*"meta-analysis"\[pt\].*\) NOT "case reports"\[pt\]\)$/);
+  });
   it("사람 의학은 동물 조건이 없다", () => {
     const q = buildQuery("imaging", "human");
     expect(q).toContain('"0033-8419"[is]');
@@ -91,6 +94,29 @@ describe("PubMed 결과 해석", () => {
   it("초록이 짧거나 논문이 아닌 것은 뺀다", () => {
     const list = parsePubmedXml(xmlOf(article({ pmid: "1", abstract: "Too short." }), article({ pmid: "2", types: ["Journal Article", "Comment"] }), article({ pmid: "3" })), "vet");
     expect(list.map((c) => c.pmid)).toEqual(["3"]);
+  });
+  it("종설·메타분석·지침은 뺀다 — 증례 보고에 문헌 고찰이 붙은 것은 남긴다 (증례·실험 논문만, 2026-12-08)", () => {
+    const list = parsePubmedXml(
+      xmlOf(
+        article({ pmid: "1", types: ["Journal Article", "Review"] }),
+        article({ pmid: "2", types: ["Journal Article", "Meta-Analysis"] }),
+        article({ pmid: "3", types: ["Practice Guideline"] }),
+        article({ pmid: "4", types: ["Case Reports", "Review"] }),
+        article({ pmid: "5", types: ["Randomized Controlled Trial, Veterinary"] }),
+        // PubMed 가 아직 유형을 붙이지 않은 새 논문은 제목으로
+        article({ pmid: "6", title: "Feline chronic enteropathy: a systematic review." }),
+        article({ pmid: "7", title: "RECOVER CPR Guidelines: Preparedness and Prevention." }),
+        article({ pmid: "8", title: "Retrospective review of 50 cases of canine pyothorax." })
+      ),
+      "vet"
+    );
+    expect(list.map((c) => c.pmid)).toEqual(["4", "5", "8"]);
+  });
+  it("제목으로 종설을 알아본다 — 환자 기록 검토와 증례는 종설이 아니다", () => {
+    for (const t of ["Canine pancreatitis: a review", "A scoping review of feline hypertension", "Meta-analysis of NSAID safety in dogs", "ACVIM consensus statement on leptospirosis", "Literature review of splenic torsion"])
+      expect(isSecondaryTitle(t), t).toBe(true);
+    for (const t of ["Retrospective review of medical records of 120 dogs", "Splenic torsion in a dog: case report and review of the literature", "Outcome of TPLO in 42 dogs", "Adherence to antimicrobial guidelines in dogs with cystitis"])
+      expect(isSecondaryTitle(t), t).toBe(false);
   });
   it("DOI 가 없으면 PubMed 주소", () => {
     const [c] = parsePubmedXml(xmlOf(article({ pmid: "9", doi: null })), "human");

@@ -20,6 +20,12 @@ export const RECENT_DAYS = 60;
 const SMALL_ANIMAL = "(dogs[mh] OR cats[mh] OR dog[tiab] OR dogs[tiab] OR canine[tiab] OR cat[tiab] OR cats[tiab] OR feline[tiab])";
 /** 논문이 아닌 것 (정정·댓글·사설 등) */
 const NOT_ARTICLE = '(comment[pt] OR letter[pt] OR editorial[pt] OR erratum[pt] OR "published erratum"[pt] OR "retraction of publication"[pt] OR news[pt])';
+/**
+ * 종설·메타분석·지침 (2026-12-08 사용자 결정: 증례 논문과 실험·임상 연구 논문만 싣는다 — 진료에 바로 쓸 수 있는 것).
+ * 증례 보고에 문헌 고찰이 붙은 논문(case reports + review)은 증례 논문이라 남긴다.
+ * PubMed 는 새 논문에 유형을 며칠 늦게 붙여서 여기서 다 걸러지지 않는다 — 제목(isSecondaryTitle)과 AI 고르기(choose.ts)가 한 번씩 더 거른다.
+ */
+const NOT_PRIMARY = '((review[pt] OR "systematic review"[pt] OR "meta-analysis"[pt] OR guideline[pt] OR "practice guideline"[pt] OR "consensus development conference"[pt]) NOT "case reports"[pt])';
 
 /**
  * 저널 묶음. issns(ISSN) 또는 titles(PubMed 저널 약어)로 고른다. terms 가 있으면 그 낱말이 제목·초록에 있는 논문만.
@@ -72,7 +78,7 @@ export function buildQuery(category: FindCategory, kind: "vet" | "human"): strin
   const sets = SEARCH_CONFIG[category][kind];
   const parts = [`(${sets.map(journalClause).join(" OR ")})`, "hasabstract"];
   if (kind === "vet") parts.push(SMALL_ANIMAL);
-  return `${parts.join(" AND ")} NOT ${NOT_ARTICLE}`;
+  return `${parts.join(" AND ")} NOT ${NOT_ARTICLE} NOT ${NOT_PRIMARY}`;
 }
 
 /** 후보 논문 1건 */
@@ -110,6 +116,20 @@ export function cleanAffiliation(aff: string): string | null {
 
 /** 논문이 아닌 것(정정·댓글·사설 등)은 후보에서 뺀다 — 검색식에서도 빼지만 한 번 더 */
 const SKIP_TYPES = /erratum|correction|comment|letter|editorial|retract|news|expression of concern/i;
+/** 종설·메타분석·지침 유형 — 증례 보고가 같이 붙어 있으면 증례 논문으로 본다 */
+const SECONDARY_TYPES = /review|meta-analysis|guideline|consensus/i;
+const CASE_TYPES = /case reports/i;
+const SECONDARY_TITLE =
+  /\b(?:systematic|scoping|narrative|literature|umbrella|critical|integrative|state[- ]of[- ]the[- ]art) review\b|\breview of the literature\b|\bmeta-?analys[ie]s\b|\b(?:consensus|position) statement\b|\bguidelines?\s*:|\b(?:consensus|practice) guidelines?\b|:\s*an? review\s*$/i;
+const CASE_TITLE = /\bcase (?:reports?|series)\b|\b(?:a|one|two|three|four|five|six|\d+) cases?\b/i;
+
+/**
+ * 제목만 봐도 종설·메타분석·합의문인 논문 (PubMed 가 아직 유형을 붙이지 않은 새 논문용).
+ * "retrospective review of 50 cases"(환자 기록 검토 = 임상 연구)와 "case report and review of the literature"(증례)는 해당하지 않는다.
+ */
+export function isSecondaryTitle(title: string): boolean {
+  return SECONDARY_TITLE.test(title) && !CASE_TITLE.test(title);
+}
 
 const decode = (s: string) =>
   s
@@ -161,6 +181,9 @@ export function parsePubmedXml(xml: string, kind: "vet" | "human", order: string
     if (!title || abstract.length < 200) continue;
     const pubTypes = all(art, "PublicationType").map((p) => decode(p.body));
     if (pubTypes.some((t) => SKIP_TYPES.test(t))) continue;
+    // 증례·실험(임상 연구) 논문만 (2026-12-08): 종설·메타분석·지침은 후보에서 뺀다
+    if (pubTypes.some((t) => SECONDARY_TYPES.test(t)) && !pubTypes.some((t) => CASE_TYPES.test(t))) continue;
+    if (isSecondaryTitle(title)) continue;
 
     const journalXml = inner(art, "Journal") ?? "";
     const journal = text(journalXml, "ISOAbbreviation") || text(art, "MedlineTA");

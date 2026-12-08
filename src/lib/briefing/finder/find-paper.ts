@@ -57,12 +57,15 @@ export async function findPaper(
   const pool = [...vet, ...human];
   if (pool.length === 0) return { ok: false, reason: "no-candidates" };
 
-  const choice = await chooseCandidate(category, pool, { useAi: deps.provider === "anthropic", client: deps.client });
+  const useAi = deps.provider === "anthropic";
+  let choice = await chooseCandidate(category, pool, { useAi, client: deps.client });
   if (!choice) return { ok: false, reason: "no-candidates" };
-  // AI 를 쓰는데 카드가 실패하면(초록에 없는 숫자 등) 영어 문장 카드를 남기지 않고 다음 후보로 (수의학 먼저, 최대 3건)
-  const rest = pool.filter((p) => p !== choice.candidate).sort((a, b) => (a.kind === b.kind ? 0 : a.kind === "vet" ? -1 : 1));
-  const tries = deps.provider === "anthropic" ? [choice.candidate, ...rest].slice(0, MAX_TRIES) : [choice.candidate];
-  for (const [i, c] of tries.entries()) {
+  // AI 를 쓰는데 카드가 실패하면(초록에 없는 숫자 등) 영어 문장 카드를 남기지 않고 다른 후보로 (최대 3건).
+  // 다음 후보도 남은 목록에서 AI 가 다시 고른다 — 차례대로 집으면 증례·실험 논문만 싣는 조건(choose.ts)이 빠진다
+  let left = pool;
+  const maxTries = useAi ? MAX_TRIES : 1;
+  for (let i = 0; i < maxTries; i++) {
+    const c = choice.candidate;
     // 무료 원문이 있으면 본문 발췌까지 넣는다 (못 받으면 초록만):
     // PubMed 의 PMC 번호 → 없으면 Unpaywall 이 아는 PMC 번호 → 그것도 없으면 Unpaywall 이 알려 준 PDF
     const oa = !c.pmcid && c.doi && email ? await lookupUnpaywall(c.doi, email, { fetchImpl: deps.fetchImpl }) : null;
@@ -72,22 +75,27 @@ export async function findPaper(
     const fullText = pmc?.body ?? pdfText;
     const raw = candidateRawText(c, fullText);
     const design = await designCard(raw, { category, doi: c.doi, sourceUrl: c.url }, { provider: deps.provider, client: deps.client, kind: "abstract" });
-    if (deps.provider === "anthropic" && design.mode !== "ai") continue;
     // 해설의 저자는 데이터베이스 값: 무료 원문의 교신저자 → PubMed 의 교신저자/제1저자
     const detail = design.card.detail ? { ...design.card.detail, author: pmc?.corresp ?? c.contact } : null;
     // 출처는 데이터베이스 값으로, 분야는 찾은 분야로 고정한다
-    const parsed = parseCard({ ...design.card, category, detail, source: candidateSource(c, design.card.source.studyType, !!fullText) });
-    if (!parsed.ok) continue;
-    return {
-      ok: true,
-      candidate: c,
-      choice: i === 0 ? choice : { candidate: c, by: "rule", reason: null },
-      card: parsed.card,
-      raw,
-      fullText: !!fullText,
-      design: { mode: design.mode, providerInfo: design.providerInfo, warnings: design.warnings },
-      pool: { vet: vet.length, human: human.length },
-    };
+    const parsed = useAi && design.mode !== "ai" ? null : parseCard({ ...design.card, category, detail, source: candidateSource(c, design.card.source.studyType, !!fullText) });
+    if (parsed?.ok) {
+      return {
+        ok: true,
+        candidate: c,
+        choice,
+        card: parsed.card,
+        raw,
+        fullText: !!fullText,
+        design: { mode: design.mode, providerInfo: design.providerInfo, warnings: design.warnings },
+        pool: { vet: vet.length, human: human.length },
+      };
+    }
+    left = left.filter((p) => p !== c);
+    if (i + 1 >= maxTries) break;
+    const next = await chooseCandidate(category, left, { useAi, client: deps.client });
+    if (!next) break;
+    choice = next;
   }
   return { ok: false, reason: "card-failed" };
 }
