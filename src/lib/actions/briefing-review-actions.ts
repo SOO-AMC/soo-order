@@ -79,7 +79,16 @@ export type ReviewPaper = {
   /** 자동으로 찾은 논문 (빼면 같은 분야 새 후보를 찾을 수 있다) */
   auto: boolean;
 };
-export type ScheduleItem = { id: string; headline: string | null; category: string | null; reviewed: boolean; pinned: boolean; reviewerLabel: string | null };
+export type ScheduleItem = {
+  id: string;
+  headline: string | null;
+  category: string | null;
+  reviewed: boolean;
+  pinned: boolean;
+  reviewerLabel: string | null;
+  /** 자동으로 찾은 논문 (발행 일정에서 빼면 같은 분야 새 후보를 찾을 수 있다) */
+  auto: boolean;
+};
 export type ScheduleDay = {
   date: string;
   /** 이 날 넣을 건수 (날짜별 지정 또는 기본) */
@@ -184,7 +193,7 @@ export async function fetchReviewBoard(token: string | null): Promise<ReviewResu
   if (paperErr) return { ok: false, error: paperErr.code === "42703" ? NOT_READY : "목록을 불러오지 못했어요. 잠시 뒤 다시 열어 주세요." };
   const papers = (paperRows as Row[] | null) ?? [];
   const issueById = new Map(issues.map((i) => [i.id, i]));
-  const item = (p: Row): ScheduleItem => ({ id: p.id, headline: p.headline, category: p.category, reviewed: p.review_status === "reviewed", pinned: p.date_pinned, reviewerLabel: p.reviewer_label });
+  const item = (p: Row): ScheduleItem => ({ id: p.id, headline: p.headline, category: p.category, reviewed: p.review_status === "reviewed", pinned: p.date_pinned, reviewerLabel: p.reviewer_label, auto: !!parseAutoMemo(p.admin_memo) });
 
   const pending: ReviewPaper[] = [];
   const held: ScheduleItem[] = [];
@@ -307,6 +316,9 @@ export async function approveReviewPaper(token: string | null, paperId: string, 
 
 /**
  * 빼기 (사유 한 줄). 논문은 지우지 않고 남긴다 — 같은 논문을 다시 찾아오지 않게.
+ * 검수 대기뿐 아니라 **이미 승인해 날짜에 들어간 논문도 뺄 수 있다**(2026-12-08 사용자 요청, 발행 일정 탭의 ✕): 승인이 풀리고 날짜 미정의 "뺀 논문"으로 가며,
+ * 뒤 날짜의 자동 논문이 그 자리로 당겨진다(settlePlan). 뺀 논문은 재고(readStock)에서 빠지므로 모자란 만큼은 "빠진 만큼 채우기"(매일 14:00 루틴)가 새로 찾는다.
+ * 이미 직원에게 보이는 날의 논문은 못 뺀다(isLocked).
  * replace = true 면 응답을 먼저 돌려준 뒤(after) 같은 분야의 새 후보를 찾아 검수 대기에 넣는다(30초 안팎, 자동 찾기 논문만).
  */
 export async function rejectReviewPaper(token: string | null, paperId: string, note: string, replace = false): Promise<ReviewResult<{ id: string; replacing: boolean }>> {
@@ -325,7 +337,9 @@ export async function rejectReviewPaper(token: string | null, paperId: string, n
   if (error) return { ok: false, error: "빼지 못했어요. 잠시 뒤 다시 눌러 주세요." };
   const bad = await settleAfter(r);
   if (bad) return { ok: false, error: bad };
-  log(r, "review_reject", `공부합시다 검수에서 뺌${reason ? ` (${reason})` : ""}: ${found.row.headline ?? ""}`);
+  const wasApproved = found.row.review_status === "reviewed";
+  const from = wasApproved && found.issue.issue_date !== QUEUE_DATE ? ` ${found.issue.issue_date}` : "";
+  log(r, "review_reject", `공부합시다 ${wasApproved ? `발행 일정${from}에서` : "검수에서"} 뺌${reason ? ` (${reason})` : ""}: ${found.row.headline ?? ""}`);
   touch(token);
 
   const category = parseAutoMemo(found.row.admin_memo)?.category;

@@ -31,13 +31,15 @@ const shortDate = (d: string) => formatIssueDate(d).slice(5);
 const catLabel = (c: string | null) => (c && c in CATEGORY_LABEL ? CATEGORY_LABEL[c as CategoryKey].ko : null);
 
 type Tab = "pending" | "schedule" | "rejected";
+/** 빼기: 성공하면 true (note = 뺀 이유, replace = 같은 분야 새 후보 찾기) */
+type RejectFn = (id: string, note: string, replace: boolean) => Promise<boolean>;
 
 /**
  * 공부합시다 검수 화면 — 검수 링크(/review/…, 계정 없이)와 관리자(/briefing/admin/review)가 같이 쓴다.
  * token = 링크 비밀값, null = 로그인한 관리자.
  *
  * ① 검수 대기: 한 장씩 보고 승인 / 카드 고치기 / 빼기. 승인할 때 날짜를 고르면 그날, 안 고르면 가장 가까운 빈 날.
- * ② 발행 일정: 날짜별 건수(− +, 0 = 쉼)와 들어간 논문. 논문마다 날짜 바꾸기·자동·보류·승인 취소.
+ * ② 발행 일정: 날짜별 건수(− +, 0 = 쉼)와 들어간 논문. 논문마다 날짜 바꾸기·자동·보류·승인 취소·빼기(승인한 논문도 뺄 수 있다 — 모자란 만큼 새로 찾는다).
  * ③ 뺀 논문: 사유와 되살리기.
  */
 export function ReviewBoard({
@@ -246,6 +248,13 @@ export function ReviewBoard({
             act(`move-${id}`, () => moveReviewPaper(token, id, target), (d) => (target === "hold" ? "날짜 미정에 잡아 뒀어요. 나가지 않아요." : d.date ? `${formatIssueDate(d.date)}로 옮겼어요.` : "비어 있는 날이 생기면 들어가요."))
           }
           onReset={(id) => act(`reset-${id}`, () => resetReviewPaper(token, id), () => "승인을 취소했어요. 검수 대기로 돌아갔어요.")}
+          onReject={(id, note, replace) =>
+            act(`reject-${id}`, () => rejectReviewPaper(token, id, note, replace), (d) =>
+              d.replacing
+                ? "발행 일정에서 뺐어요. 같은 분야 새 후보를 찾고 있어요 — 1분쯤 뒤 화면을 새로 고치면 검수 대기에 들어와 있어요."
+                : "발행 일정에서 뺐어요. 모자란 만큼은 다음 채우기(매일 오후 2시) 때 새 논문이 검수 대기에 들어와요. \"뺀 논문\"에서 되살릴 수 있어요."
+            )
+          }
         />
       )}
 
@@ -517,22 +526,26 @@ function ScheduleView({
   onCount,
   onMove,
   onReset,
+  onReject,
 }: {
   board: Board;
   busy: string | null;
   onCount: (date: string, count: number | null) => void;
   onMove: (id: string, target: string) => void;
   onReset: (id: string) => void;
+  onReject: RejectFn;
 }) {
   const targets = board.days.filter((d) => !d.locked).map((d) => d.date);
   return (
     <div className="space-y-3">
       <p className="px-1 text-[13px] leading-relaxed text-muted-foreground">
         날마다 몇 건 나갈지 정해요(0 = 그날은 쉼). <b className="text-foreground">자동</b> 논문은 비어 있는 가장 가까운 날로 알아서 옮겨지고, <b className="text-foreground">고정</b> 논문은 그 날에 그대로 있어요.
+        <br />
+        승인한 논문도 발행 전이면 뺄 수 있어요: <Undo2 className="inline size-3.5 align-[-2px]" /> = 승인 취소(검수 대기로) · <X className="inline size-3.5 align-[-2px] text-status-late" /> = 빼기(발행하지 않고, 모자란 만큼 새 논문을 찾아요).
       </p>
       <ul className="overflow-hidden rounded-xl bg-card ring-1 ring-border">
         {board.days.map((d, i) => (
-          <DayRow key={d.date} day={d} today={board.today} first={i === 0} targets={targets} busy={busy} onCount={onCount} onMove={onMove} onReset={onReset} />
+          <DayRow key={d.date} day={d} today={board.today} first={i === 0} targets={targets} busy={busy} onCount={onCount} onMove={onMove} onReset={onReset} onReject={onReject} />
         ))}
       </ul>
       {board.held.length > 0 && (
@@ -540,7 +553,7 @@ function ScheduleView({
           <h3 className="px-4 pt-3 text-sm font-bold">날짜 미정 (승인했지만 잡아 둔 것)</h3>
           <ul className="px-4 pb-2">
             {board.held.map((p) => (
-              <PaperRow key={p.id} p={p} from={null} targets={targets} busy={busy} onMove={onMove} onReset={onReset} />
+              <PaperRow key={p.id} p={p} from={null} targets={targets} busy={busy} onMove={onMove} onReset={onReset} onReject={onReject} />
             ))}
           </ul>
         </section>
@@ -558,6 +571,7 @@ function DayRow({
   onCount,
   onMove,
   onReset,
+  onReject,
 }: {
   day: ScheduleDay;
   today: string;
@@ -567,6 +581,7 @@ function DayRow({
   onCount: (date: string, count: number | null) => void;
   onMove: (id: string, target: string) => void;
   onReset: (id: string) => void;
+  onReject: RejectFn;
 }) {
   const working = !!busy;
   const short = day.papers.length < day.count;
@@ -605,7 +620,7 @@ function DayRow({
       {day.papers.length > 0 && (
         <ul className="mt-1.5">
           {day.papers.map((p) => (
-            <PaperRow key={p.id} p={p} from={day.date} locked={day.locked} targets={targets} busy={busy} onMove={onMove} onReset={onReset} />
+            <PaperRow key={p.id} p={p} from={day.date} locked={day.locked} targets={targets} busy={busy} onMove={onMove} onReset={onReset} onReject={onReject} />
           ))}
         </ul>
       )}
@@ -621,6 +636,7 @@ function PaperRow({
   busy,
   onMove,
   onReset,
+  onReject,
 }: {
   p: ScheduleItem;
   from: string | null;
@@ -629,42 +645,95 @@ function PaperRow({
   busy: string | null;
   onMove: (id: string, target: string) => void;
   onReset: (id: string) => void;
+  onReject: RejectFn;
 }) {
   const working = !!busy;
+  /** 승인한 논문 빼기 — 한 번 더 확인하는 칸을 줄 아래에 연다 */
+  const [rejecting, setRejecting] = useState(false);
+  const [note, setNote] = useState("");
+  const [replace, setReplace] = useState(true);
   return (
-    <li className="flex items-start gap-2 py-1.5">
-      <span className="min-w-0 flex-1">
-        <span className="block text-[13px] font-semibold leading-snug">{p.headline ?? "(제목 없음)"}</span>
-        <span className="mt-0.5 flex flex-wrap gap-x-2 text-[11px] text-muted-foreground">
-          {catLabel(p.category) && <span>{catLabel(p.category)}</span>}
-          {!p.reviewed ? <span className="font-semibold text-status-ask">검수 전</span> : <span>{p.pinned ? "고정" : "자동"}</span>}
-          {p.reviewed && p.reviewerLabel && <span>검수 {p.reviewerLabel}</span>}
+    <li className="py-1.5">
+      <div className="flex items-start gap-2">
+        <span className="min-w-0 flex-1">
+          <span className="block text-[13px] font-semibold leading-snug">{p.headline ?? "(제목 없음)"}</span>
+          <span className="mt-0.5 flex flex-wrap gap-x-2 text-[11px] text-muted-foreground">
+            {catLabel(p.category) && <span>{catLabel(p.category)}</span>}
+            {!p.reviewed ? <span className="font-semibold text-status-ask">검수 전</span> : <span>{p.pinned ? "고정" : "자동"}</span>}
+            {p.reviewed && p.reviewerLabel && <span>검수 {p.reviewerLabel}</span>}
+          </span>
         </span>
-      </span>
-      {!locked && p.reviewed && (
-        <>
-          <select
-            aria-label="날짜 바꾸기"
-            value=""
-            disabled={working}
-            onChange={(e) => e.target.value && onMove(p.id, e.target.value)}
-            className="h-8 w-[96px] shrink-0 rounded-md border border-input bg-background px-1.5 text-xs text-subtle-foreground"
-          >
-            <option value="">날짜 바꾸기</option>
-            {p.pinned && <option value="auto">자동으로</option>}
-            {from !== null && <option value="hold">날짜 미정</option>}
-            {targets
-              .filter((d) => d !== from)
-              .map((d) => (
-                <option key={d} value={d}>
-                  {shortDate(d)}
-                </option>
-              ))}
-          </select>
-          <Button variant="ghost" size="icon" className="size-8 shrink-0 text-muted-foreground" aria-label="승인 취소" title="승인 취소 (검수 대기로)" disabled={working} onClick={() => onReset(p.id)}>
-            <Undo2 className="size-4" />
+        {!locked && p.reviewed && (
+          <>
+            <select
+              aria-label="날짜 바꾸기"
+              value=""
+              disabled={working}
+              onChange={(e) => e.target.value && onMove(p.id, e.target.value)}
+              className="h-8 w-[96px] shrink-0 rounded-md border border-input bg-background px-1.5 text-xs text-subtle-foreground"
+            >
+              <option value="">날짜 바꾸기</option>
+              {p.pinned && <option value="auto">자동으로</option>}
+              {from !== null && <option value="hold">날짜 미정</option>}
+              {targets
+                .filter((d) => d !== from)
+                .map((d) => (
+                  <option key={d} value={d}>
+                    {shortDate(d)}
+                  </option>
+                ))}
+            </select>
+            <Button variant="ghost" size="icon" className="size-8 shrink-0 text-muted-foreground" aria-label="승인 취소" title="승인 취소 (검수 대기로)" disabled={working} onClick={() => onReset(p.id)}>
+              <Undo2 className="size-4" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-8 shrink-0 text-status-late"
+              aria-label="발행 일정에서 빼기"
+              title="빼기 (발행하지 않고, 모자란 만큼 새 논문을 찾아요)"
+              aria-expanded={rejecting}
+              disabled={working}
+              onClick={() => setRejecting((v) => !v)}
+            >
+              <X className="size-4" />
+            </Button>
+          </>
+        )}
+      </div>
+      {rejecting && !locked && (
+        <form
+          className="mt-1.5 flex flex-wrap items-center gap-2 rounded-lg bg-muted/60 p-2.5"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (await onReject(p.id, note, p.auto && replace)) setRejecting(false);
+          }}
+        >
+          <p className="w-full text-[13px] font-medium text-foreground">
+            이 논문을 {from ? `${shortDate(from)} 발행에서` : "발행 일정에서"} 뺄까요? 발행되지 않고 &quot;뺀 논문&quot;으로 가요(되살릴 수 있어요). 모자란 만큼은 새 논문을 찾아 검수 대기에 넣어요.
+          </p>
+          <input
+            autoFocus
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder="뺀 이유 (선택)"
+            aria-label="뺀 이유"
+            maxLength={300}
+            className="h-10 min-w-0 flex-1 rounded-lg border border-input bg-background px-3 text-sm"
+          />
+          <Button type="submit" variant="destructive" className="h-10 rounded-lg px-4 font-bold" disabled={working}>
+            {busy === `reject-${p.id}` ? <Loader2 className="size-4 animate-spin" /> : "빼기"}
           </Button>
-        </>
+          <Button type="button" variant="ghost" className="h-10 rounded-lg px-3" onClick={() => setRejecting(false)} aria-label="빼기 취소">
+            취소
+          </Button>
+          {p.auto && (
+            <label className="flex w-full items-center gap-2 text-[13px] text-subtle-foreground">
+              <input type="checkbox" checked={replace} onChange={(e) => setReplace(e.target.checked)} className="size-4" />
+              같은 분야({catLabel(p.category) ?? "같은 분야"}) 새 후보를 지금 바로 찾아 넣기
+            </label>
+          )}
+        </form>
       )}
     </li>
   );
