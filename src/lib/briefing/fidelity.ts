@@ -35,17 +35,60 @@ const NUMBER_WORDS: Record<string, string> = {
   eleven: "11", twelve: "12", thirteen: "13", fourteen: "14", fifteen: "15", sixteen: "16", seventeen: "17", eighteen: "18", nineteen: "19", twenty: "20",
   thirty: "30", forty: "40", fifty: "50", sixty: "60", seventy: "70", eighty: "80", ninety: "90", hundred: "100",
   single: "1", twice: "2", both: "2", dozen: "12",
+  // 2026-12-14: once·first·none 같은 말과 아래 "fifty-five"처럼 이어 쓴 수도 받는다. 이 말들을 못 읽어 "주 1회"(once weekly)·"55마리"(Fifty-five dogs)·
+  // "0마리"(none of the dogs)가 "원문에 없는 숫자"로 걸렸고, 그날 새벽 채우기에서 내과 후보 3건이 모두 이 이유로 버려져 내과가 한 건도 안 들어갔다
+  once: "1", first: "1", second: "2", third: "3", thrice: "3", no: "0", none: "0", neither: "0",
 };
+const ONES = "one|two|three|four|five|six|seven|eight|nine";
+const TEENS = "ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen";
+const TENS = "twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety";
+/** "fifty-five", "twenty three" */
+const TENS_ONES_RE = new RegExp(`\\b(${TENS})[\\s-]+(${ONES})\\b`, "g");
+/** "one hundred and twelve", "two hundred", "a hundred fifty-five" */
+const HUNDREDS_RE = new RegExp(`\\b(a|${ONES})\\s+hundred(?:\\s+(?:and\\s+)?(?:(${TENS})(?:[\\s-]+(${ONES}))?|(${TEENS}|${ONES})))?\\b`, "g");
+const wordValue = (w: string | undefined) => (w ? Number(NUMBER_WORDS[w] ?? 0) : 0);
+
 export function numberWordTokens(text: string): string[] {
-  return (text.toLowerCase().match(/[a-z]+/g) ?? []).flatMap((w) => (NUMBER_WORDS[w] ? [NUMBER_WORDS[w]] : []));
+  const low = text.toLowerCase();
+  const out = (low.match(/[a-z]+/g) ?? []).flatMap((w) => (NUMBER_WORDS[w] ? [NUMBER_WORDS[w]] : []));
+  for (const m of low.matchAll(TENS_ONES_RE)) out.push(String(wordValue(m[1]) + wordValue(m[2])));
+  for (const m of low.matchAll(HUNDREDS_RE)) {
+    const n = (m[1] === "a" ? 1 : wordValue(m[1])) * 100 + wordValue(m[2]) + wordValue(m[3]) + wordValue(m[4]);
+    // "one hundred"의 100 은 위 낱말 표에서 이미 들어갔다
+    if (n !== 100) out.push(String(n));
+  }
+  return out;
 }
 
-function buildSourceIndex(raw: string, extra: string[]) {
+/**
+ * 증례 보고의 초록은 "A 7-year-old cat was presented…"처럼 관사로만 쓰고 숫자 1 이 없다.
+ * 카드의 "고양이 1마리"·"1례"처럼 **세는 말이 바로 붙은 1** 만 근거 있는 숫자로 친다(원문에 영어 관사가 있을 때).
+ * "1 mg/kg"·"1%"·"1년"처럼 세는 말이 아닌 1 은 예전처럼 원문에 있어야 한다.
+ */
+const ARTICLE_RE = /\b(?:a|an)\b/i;
+const COUNTER_AFTER_ONE_RE = /^\s?(?:마리|례|건|회|차|명|두|구|개|번|쪽|곳|군|편|증례)/;
+
+type SourceIndex = { numbers: Set<string>; lower: string; article: boolean };
+
+function buildSourceIndex(raw: string, extra: string[]): SourceIndex {
   const all = [raw, ...extra].join("\n");
   return {
     numbers: new Set([...numberTokens(all), ...numberWordTokens(all)]),
     lower: all.toLowerCase(),
+    article: ARTICLE_RE.test(raw),
   };
+}
+
+/** 글 안의 숫자 중 원문에서 근거를 찾지 못한 것 */
+function unverifiedNumbers(text: string, src: SourceIndex): string[] {
+  const out: string[] = [];
+  for (const m of text.matchAll(NUMBER_RE)) {
+    const n = normNum(m[0]);
+    if (src.numbers.has(n)) continue;
+    if (n === "1" && src.article && COUNTER_AFTER_ONE_RE.test(text.slice(m.index + m[0].length))) continue;
+    out.push(n);
+  }
+  return out;
 }
 
 /**
@@ -65,11 +108,7 @@ export function checkFidelity(raw: string, card: PaperCardContent, adminMeta: st
   };
 
   for (const { where, text } of cardTexts(card)) {
-    for (const n of numberTokens(text)) {
-      if (!src.numbers.has(n)) {
-        push({ type: "number", token: n, where, message: `숫자 "${n}"이(가) 원문에 없어요` });
-      }
-    }
+    for (const n of unverifiedNumbers(text, src)) push({ type: "number", token: n, where, message: `숫자 "${n}"이(가) 원문에 없어요` });
     for (const t of text.match(TERM_RE) ?? []) {
       const low = t.toLowerCase();
       if (UI_WORDS.has(low)) continue;
@@ -93,9 +132,7 @@ export function checkFidelity(raw: string, card: PaperCardContent, adminMeta: st
     if (!value) continue;
     // 한국어로 쓴 연구 유형(근거 수준, 예: "다기관 후향 증례군(개 6마리)")은 번역이라 글자 대조는 하지 않고, 숫자만 원문과 맞춰 본다
     if (label === "연구 유형" && /[가-힣]/.test(value)) {
-      for (const n of numberTokens(value)) {
-        if (!src.numbers.has(n)) push({ type: "number", token: n, where: "출처(근거 수준)", message: `숫자 "${n}"이(가) 원문에 없어요` });
-      }
+      for (const n of unverifiedNumbers(value, src)) push({ type: "number", token: n, where: "출처(근거 수준)", message: `숫자 "${n}"이(가) 원문에 없어요` });
       continue;
     }
     if (!src.lower.includes(value.toLowerCase())) {

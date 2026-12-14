@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { daysToCover, fillOrder, prefindPlan, shortageTarget, stockTarget, weekTarget } from "../auto-stock";
+import { cycleStart, daysToCover, fillOrder, prefindPlan, shortageTarget, stockTarget, urgentNeed, weekTarget } from "../auto-stock";
 import { buildRefillMessage, buildReviewMessage } from "../review-stock";
 
 describe("미리 찾기 건수", () => {
@@ -84,6 +84,45 @@ describe("빠진 만큼 채우기 (이번 주기에 남은 날만큼)", () => {
     expect(prefindPlan({ perDay: 1, total: 2, byCategory: {}, target })).toHaveLength(2);
     // 같은 날 "7건이 되도록"이면 5건을 찾는다 — 날마다 누르는 버튼에 쓰면 안 되는 이유
     expect(prefindPlan({ perDay: 1, total: 2, byCategory: {} })).toHaveLength(5);
+  });
+});
+
+describe("빠진 분야를 그 분야로 다시 채운다 (2026-12-14 사용자 결정)", () => {
+  const kst = (s: string) => new Date(`${s}+09:00`);
+
+  it("주기는 가장 최근에 나간 날이 속한 주의 월요일부터", () => {
+    expect(cycleStart(kst("2026-12-14T05:00:00"))).toBe("2026-12-07"); // 월 새벽: 오늘 것은 아직 안 나갔다 → 지난 월요일
+    expect(cycleStart(kst("2026-12-14T14:00:00"))).toBe("2026-12-14"); // 월 오후: 오늘이 새 주기의 첫날
+    expect(cycleStart(kst("2026-12-15T07:00:00"))).toBe("2026-12-14"); // 화 아침
+    expect(cycleStart(kst("2026-12-17T14:00:00"))).toBe("2026-12-14"); // 목 오후
+    expect(cycleStart(kst("2026-12-20T14:00:00"))).toBe("2026-12-14"); // 일 오후
+  });
+
+  it("월요일 새벽 8건은 분야마다 2건 (오늘 나갈 1건이 이미 있다)", () => {
+    const plan = prefindPlan({ perDay: 1, total: 1, byCategory: { surgery: 1 }, target: 8 });
+    const count = (c: string) => plan.filter((p) => p === c).length;
+    expect([count("internal"), count("surgery"), count("imaging"), count("emergency")]).toEqual([2, 1, 2, 2]);
+  });
+
+  it("이미 나간 분야까지 더해 세면, 뺀 분야가 그대로 다시 채워진다", () => {
+    // 수요일 오후: 월(내과)·화(외과)·수(영상)가 나갔고 재고는 내과1·외과1·영상1·응급2 (합쳐서 분야마다 2건)
+    const out = { internal: 1, surgery: 1, imaging: 1 };
+    const stock = { internal: 1, surgery: 1, imaging: 1, emergency: 2 };
+    const sum = (a: Record<string, number>, b: Record<string, number>) => Object.fromEntries(["internal", "surgery", "imaging", "emergency"].map((c) => [c, (a[c] ?? 0) + (b[c] ?? 0)]));
+    // 응급 1건을 뺐다 → 재고 4건, 목표 5건(목~월)
+    const afterReject = { ...stock, emergency: 1 };
+    expect(prefindPlan({ perDay: 1, total: 4, byCategory: sum(out, afterReject), target: 5 })).toEqual(["emergency"]);
+    // 재고만 세면(예전) 내과를 찾았다
+    expect(prefindPlan({ perDay: 1, total: 4, byCategory: afterReject, target: 5 })).toEqual(["internal"]);
+    // 영상 1건을 지웠을 때도 영상
+    expect(prefindPlan({ perDay: 1, total: 4, byCategory: sum(out, { ...stock, imaging: 0 }), target: 5 })).toEqual(["imaging"]);
+  });
+
+  it("다른 분야로라도 채워야 하는 건수: 다음에 나갈 날 몫이 없을 때만", () => {
+    expect(urgentNeed(1, 0)).toBe(1);
+    expect(urgentNeed(1, 1)).toBe(0);
+    expect(urgentNeed(1, 5)).toBe(0);
+    expect(urgentNeed(2, 1)).toBe(1);
   });
 });
 

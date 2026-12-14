@@ -52,6 +52,24 @@ export function shortageTarget(perDay: number, now: Date = new Date()): number {
   return Math.max(1, perDay) * daysToCover(now);
 }
 
+/**
+ * 이번 주기가 시작한 월요일: 가장 최근에 나간 날(오늘 08:30 이 지났으면 오늘, 아니면 어제)이 속한 주의 월요일.
+ * 월요일 새벽에 8건(월요일 + 화~다음 월요일)을 분야마다 2건씩 채우므로, 한 주기에 나간 것 + 남은 것은 분야마다 같아야 한다.
+ * "빠진 만큼 채우기"는 이 날부터 나간 논문의 분야를 재고에 더해 센다 — 재고만 세면 이미 나간 분야가 적어 보여,
+ * 영상을 뺐는데 내과를 찾는 일이 생긴다(2026-12-14 사용자 결정: 삭제·반려로 빠진 분야를 그대로 다시 채운다).
+ */
+export function cycleStart(now: Date = new Date()): string {
+  const today = kstDate(now);
+  const lastOut = isPastPublishTime(today, now) ? today : addDays(today, -1);
+  const weekday = new Date(`${lastOut}T00:00:00Z`).getUTCDay();
+  return addDays(lastOut, -((weekday - REFILL_WEEKDAY + 7) % 7));
+}
+
+/** 다음에 나갈 날 몫(하루 건수)도 없으면 그만큼은 분야를 가리지 않고 채워야 한다 — 날을 비우지 않으려고 (fill 의 마지막 수단) */
+export function urgentNeed(perDay: number, have: number): number {
+  return Math.max(0, Math.max(1, perDay) - have);
+}
+
 export function prefindPlan(input: { perDay: number; total: number; byCategory: Partial<Record<FindCategory, number>>; max?: number; /** 목표 건수 (없으면 7일치) */ target?: number }): FindCategory[] {
   const need = Math.min(input.max ?? PREFIND_MAX_PER_RUN, Math.max(0, (input.target ?? stockTarget(input.perDay)) - input.total));
   const counts = new Map(FIND_CATEGORIES.map((c) => [c, input.byCategory[c] ?? 0]));
@@ -66,9 +84,9 @@ export function prefindPlan(input: { perDay: number; total: number; byCategory: 
 }
 
 /**
- * 한 자리를 채울 때 찾아볼 분야 순서 (2026-12-07 사용자 결정): 계획한 분야 먼저, 거기서 못 찾으면 지금 가장 적은 다른 분야부터.
- * 12-07 오후 "빠진 만큼 채우기"가 내과 1건을 못 찾고 그대로 끝나 다음 월요일 자리가 비었다 — 분야를 맞추는 것보다 날을 비우지 않는 게 먼저다.
- * 이번에 이미 못 찾은 분야(skip)는 다시 찾지 않는다(같은 이유로 또 실패하고, 한 번에 30초~1분 넘게 걸린다).
+ * 한 자리를 다른 분야로 채워야 할 때 찾아볼 분야 순서: 계획한 분야 먼저, 거기서 못 찾으면 지금 가장 적은 다른 분야부터. 이번에 이미 못 찾은 분야(skip)는 뺀다.
+ * 2026-12-07 에는 못 찾으면 바로 다른 분야로 채웠다(다음 월요일 자리가 비어서). 12-14 사용자 결정으로 바뀜 — 네 분야가 골고루 나가는 게 먼저다:
+ * 못 찾은 분야는 비워 두고 다음 채우기 때 같은 분야로 다시 찾는다. **다른 분야로 채우는 것은 다음에 나갈 날 몫도 없을 때뿐**(urgentNeed).
  */
 export function fillOrder(planned: FindCategory, byCategory: Partial<Record<FindCategory, number>>, skip: readonly FindCategory[] = []): FindCategory[] {
   const others = FIND_CATEGORIES.filter((c) => c !== planned).sort((a, b) => (byCategory[a] ?? 0) - (byCategory[b] ?? 0));

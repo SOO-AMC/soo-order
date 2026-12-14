@@ -24,7 +24,7 @@ export type FindPaperResult =
       /** 검색된 후보 수 (이미 쓴 논문 뺀 뒤) */
       pool: { vet: number; human: number };
     }
-  | { ok: false; reason: "no-candidates" | "search-failed" | "card-failed" };
+  | { ok: false; reason: "no-candidates" | "search-failed" | "card-failed"; /** card-failed 일 때: 후보마다 카드가 버려진 이유 코드 (예: "unverified-number") — 활동 로그에 남긴다 */ detail?: string[]; /** card-failed 일 때: 카드를 못 만든 논문의 DOI — 같은 분야를 다시 찾을 때 skip 으로 넘기면 다른 후보를 본다 */ tried?: string[] };
 
 export type FindPaperDeps = {
   provider: "rule" | "anthropic";
@@ -45,7 +45,8 @@ export async function findPaper(
   let human: Candidate[];
   try {
     // 차례로 (PubMed 는 초당 3번까지)
-    vet = await searchCandidates(category, "vet", range, { max: 15, fetchImpl: deps.fetchImpl });
+    // 이미 쓴 논문을 빼고도 12건이 남게 넉넉히 받는다
+    vet = await searchCandidates(category, "vet", range, { max: 20, fetchImpl: deps.fetchImpl });
     human = await searchCandidates(category, "human", range, { max: 8, fetchImpl: deps.fetchImpl });
   } catch (e) {
     console.error("[briefing-finder] 검색 실패:", e instanceof FinderSearchError ? e.status : "unknown");
@@ -63,6 +64,9 @@ export async function findPaper(
   // AI 를 쓰는데 카드가 실패하면(초록에 없는 숫자 등) 영어 문장 카드를 남기지 않고 다른 후보로 (최대 3건).
   // 다음 후보도 남은 목록에서 AI 가 다시 고른다 — 차례대로 집으면 증례·실험 논문만 싣는 조건(choose.ts)이 빠진다
   let left = pool;
+  /** 후보마다 카드가 버려진 이유 코드 */
+  const whyFailed: string[] = [];
+  const tried: string[] = [];
   const maxTries = useAi ? MAX_TRIES : 1;
   for (let i = 0; i < maxTries; i++) {
     const c = choice.candidate;
@@ -91,13 +95,15 @@ export async function findPaper(
         pool: { vet: vet.length, human: human.length },
       };
     }
+    whyFailed.push(design.mode === "ai" ? "invalid-card" : (design.providerInfo.note ?? "ai-off").replace(/^ai-failed:/, ""));
+    if (c.doi) tried.push(c.doi);
     left = left.filter((p) => p !== c);
     if (i + 1 >= maxTries) break;
     const next = await chooseCandidate(category, left, { useAi, client: deps.client });
     if (!next) break;
     choice = next;
   }
-  return { ok: false, reason: "card-failed" };
+  return { ok: false, reason: "card-failed", detail: whyFailed, tried };
 }
 
 /** AI 카드가 실패할 때 시도할 후보 수 (분야 하나에 길어야 1~2분) */

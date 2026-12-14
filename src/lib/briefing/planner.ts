@@ -1,3 +1,4 @@
+import { FIND_CATEGORIES } from "./finder/sources";
 import { addDays, isPastPublishTime, kstDate, scheduledAtFor } from "./kst";
 import { QUEUE_DATE } from "./types";
 
@@ -8,8 +9,10 @@ import { QUEUE_DATE } from "./types";
  *  - 날짜가 고정된 논문(pinned — 사람이 날짜에 둔 것, 기본)은 그 자리에 있다. 앱이 옮기지 않는다. 옮기는 것은 시켰을 때뿐(moves).
  *    지워도 뒤 날짜의 고정 논문을 당겨 채우지 않고, 발행하지 못하고 지난 날의 고정 논문도 그 날짜에 그대로 있다.
  *  - 날짜가 고정되지 않은 논문(자동으로 찾은 것, 2026-11-30~): 검수 전·뺀 것은 날짜 미정에 있고,
- *    검수가 끝나면 검수한 순서대로 "자리가 남은 가장 가까운 날"에 들어간다 (capacity: 날짜별 건수, 없으면 하루 기본 건수).
- *    매번 다시 채우므로 앞 날짜가 비면 당겨진다. 잠긴 날(발행됨·이미 보임)은 건너뛴다.
+ *    검수가 끝나면 "자리가 남은 가장 가까운 날"부터 들어간다 (capacity: 날짜별 건수, 없으면 하루 기본 건수).
+ *    **분야가 돌아가며 나간다**(2026-12-14 사용자 결정 — 같은 분야가 이틀 연속 나가지 않게): 자리마다 앞 자리와 다른 분야 중
+ *    남은 건수가 가장 많은 분야를 고르고(같으면 내과→외과→영상→응급 순서로 앞 자리 다음 분야), 그 분야에서 먼저 검수한 논문을 놓는다.
+ *    매번 다시 채우므로 앞 날짜가 비면 당겨지고, 뒤에 다른 논문을 승인하면 이미 날짜가 잡힌 논문의 날짜가 바뀔 수 있다. 잠긴 날(발행됨·이미 보임)은 건너뛴다.
  *    capacity 를 안 주면 예전처럼 아무것도 자동으로 옮기지 않는다.
  *  - 그날의 논문이 1건 이상이고 전부 카드가 있고 검수돼 있으면 08:30 발행을 예약한다. (최소 건수 없음)
  *    08:30이 이미 지난 날짜는 예약하지 않는다 — "지금 발행"으로만 내보낸다.
@@ -30,10 +33,18 @@ export type PlanPaper = {
   reviewedAt?: string | null;
   /** 검수에서 뺀 논문 (날짜 미정에 남고 발행되지 않는다) */
   rejected?: boolean;
+  /** 진료 분야 (자동 배치가 분야를 돌아가며 놓는 데 쓴다. 없으면 검수한 순서대로) */
+  category?: string | null;
 };
 
 /** 자동 배치에 쓰는 하루 건수: 날짜별 지정(counts) → 없으면 perDay. 0 = 그날은 쉼. lockedDates(발행됨·이미 보임)는 건너뛴다 */
-export type PlanCapacity = { perDay: number; counts: Readonly<Record<string, number>>; lockedDates?: ReadonlySet<string> };
+export type PlanCapacity = {
+  perDay: number;
+  counts: Readonly<Record<string, number>>;
+  lockedDates?: ReadonlySet<string>;
+  /** 잠긴 날(이미 나간 날)에 실린 논문의 분야 — 그 다음 날에 같은 분야를 놓지 않으려고 본다 (날짜 → 실린 순서대로) */
+  lockedFields?: Readonly<Record<string, readonly (string | null)[]>>;
+};
 
 export type PlanDay = {
   date: string;
@@ -82,7 +93,7 @@ export function settlePlan(input: { papers: PlanPaper[]; now: Date; moves?: Plan
     byDate.set(m.date, target);
   }
 
-  if (input.capacity) placeFloating(byDate, input.papers.filter(floating), input.capacity, input.now);
+  if (input.capacity) placeFloating(byDate, input.papers.filter(floating), input.capacity, input.now, (id) => byId.get(id)?.category ?? null);
 
   const days: PlanDay[] = [];
   const items: PlanItem[] = [];
@@ -107,8 +118,28 @@ export function firstAutoDate(now: Date): string {
   return isPastPublishTime(today, now) ? addDays(today, 1) : today;
 }
 
-/** 날짜 고정이 아닌 논문을 다시 놓는다: 검수 전·뺀 것은 날짜 미정 맨 뒤, 검수 끝난 것은 검수한 순서대로 가장 가까운 빈자리 */
-function placeFloating(byDate: Map<string, string[]>, floats: PlanPaper[], cap: PlanCapacity, now: Date) {
+const FIELD_ORDER: readonly string[] = FIND_CATEGORIES;
+
+/**
+ * 다음 자리에 놓을 논문 고르기 (ready 는 검수한 순서). 앞 자리(prev)와 다른 분야 중 남은 건수가 가장 많은 분야 →
+ * 같으면 내과→외과→영상→응급 순서로 prev 다음에 오는 분야 → 그 분야에서 가장 먼저 검수한 논문.
+ * 남은 게 전부 prev 와 같은 분야면 어쩔 수 없이 그 분야를 놓는다. 분야가 없는 논문끼리는 예전처럼 검수한 순서.
+ */
+function pickNextIndex(ready: PlanPaper[], prev: string | null): number {
+  const left = new Map<string, number>();
+  for (const p of ready) left.set(p.category ?? "", (left.get(p.category ?? "") ?? 0) + 1);
+  const others = [...left.keys()].filter((f) => f !== (prev ?? ""));
+  const fields = others.length > 0 ? others : [...left.keys()];
+  const n = FIELD_ORDER.length;
+  const from = prev ? FIELD_ORDER.indexOf(prev) : -1;
+  // prev 바로 다음 분야가 0, 순서에 없는 분야는 맨 뒤
+  const turn = (f: string) => (FIELD_ORDER.includes(f) ? (FIELD_ORDER.indexOf(f) - from - 1 + 2 * n) % n : n);
+  fields.sort((a, b) => (left.get(b) ?? 0) - (left.get(a) ?? 0) || turn(a) - turn(b));
+  return ready.findIndex((p) => (p.category ?? "") === fields[0]);
+}
+
+/** 날짜 고정이 아닌 논문을 다시 놓는다: 검수 전·뺀 것은 날짜 미정 맨 뒤, 검수 끝난 것은 가장 가까운 빈자리부터 분야를 돌아가며 */
+function placeFloating(byDate: Map<string, string[]>, floats: PlanPaper[], cap: PlanCapacity, now: Date, fieldOf: (id: string) => string | null) {
   if (floats.length === 0) return;
   const ids = new Set(floats.map((p) => p.id));
   for (const [date, list] of byDate) byDate.set(date, list.filter((id) => !ids.has(id)));
@@ -119,16 +150,28 @@ function placeFloating(byDate: Map<string, string[]>, floats: PlanPaper[], cap: 
   byDate.set(QUEUE_DATE, [...(byDate.get(QUEUE_DATE) ?? []), ...waiting.map((p) => p.id)]);
 
   ready.sort((a, b) => (a.reviewedAt ?? "").localeCompare(b.reviewedAt ?? "") || (a.issueDate === b.issueDate ? a.order - b.order : a.issueDate < b.issueDate ? -1 : 1));
-  let k = 0;
   let date = firstAutoDate(now);
-  for (let guard = 0; guard < 3660 && k < ready.length; guard++, date = addDays(date, 1)) {
-    if (cap.lockedDates?.has(date)) continue;
+  // 첫 자리 앞에 나간(나갈) 논문의 분야: 전날이 잠긴 날이면 그날 실린 것, 아니면 그날에 놓여 있는 것
+  const before = addDays(date, -1);
+  let prev: string | null = cap.lockedFields?.[before]?.at(-1) ?? lastField(byDate.get(before), fieldOf);
+  for (let guard = 0; guard < 3660 && ready.length > 0; guard++, date = addDays(date, 1)) {
+    if (cap.lockedDates?.has(date)) {
+      prev = cap.lockedFields?.[date]?.at(-1) ?? prev;
+      continue;
+    }
     const want = Math.max(0, cap.counts[date] ?? cap.perDay);
     const list = byDate.get(date) ?? [];
-    while (list.length < want && k < ready.length) list.push(ready[k++].id);
+    prev = lastField(list, fieldOf) ?? prev;
+    while (list.length < want && ready.length > 0) {
+      const [next] = ready.splice(pickNextIndex(ready, prev), 1);
+      list.push(next.id);
+      prev = next.category ?? null;
+    }
     byDate.set(date, list);
   }
 }
+
+const lastField = (ids: string[] | undefined, fieldOf: (id: string) => string | null): string | null => (ids && ids.length > 0 ? fieldOf(ids[ids.length - 1]) : null);
 
 export type CurrentIssue = { date: string; status: "draft" | "scheduled"; scheduledAt: string | null };
 

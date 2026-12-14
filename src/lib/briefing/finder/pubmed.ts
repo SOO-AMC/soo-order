@@ -40,7 +40,11 @@ async function get(doFetch: FetchLike, url: string): Promise<string> {
   throw new FinderSearchError("network");
 }
 
-/** 한 분야·한 종류(수의학/사람 의학)의 최근 논문 후보. 최근 순 */
+/**
+ * 한 분야·한 종류(수의학/사람 의학)의 최근 논문 후보. PubMed 에 최근에 올라온 순(기본 정렬).
+ * 발행일 순(sort=pub_date)으로 받지 말 것(2026-12-14): 호 날짜가 미래로 찍히는 저널(Vet J·J Vet Cardiol 의 "2027 Jan" 호)이 앞을 차지하고
+ * 발행일에 연도만 적는 저널은 뒤로 밀린다 — 내과 대표 저널 J Vet Intern Med 가 60일 145건 중 45건인데 49번째부터 나와, 앞 15건만 보는 후보에 한 번도 못 들었다.
+ */
 export async function searchCandidates(
   category: FindCategory,
   kind: "vet" | "human",
@@ -53,7 +57,6 @@ export async function searchCandidates(
     term: buildQuery(category, kind),
     retmode: "json",
     retmax: String(opts.max ?? 15),
-    sort: "pub_date",
     datetype: "edat",
     mindate: ymd(range.from),
     maxdate: ymd(range.to),

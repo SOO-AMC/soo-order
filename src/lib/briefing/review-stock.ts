@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { parseAutoMemo, type FindCategory } from "./finder/sources";
+import { isFindCategory, parseAutoMemo, type FindCategory } from "./finder/sources";
 import { kstDate } from "./kst";
 import { isIssueVisible } from "./publish-rules";
 import type { BriefingIssue } from "./types";
@@ -38,6 +38,24 @@ export async function readStock(sb: SupabaseClient, now = new Date(), since?: st
   const sinceMs = since ? new Date(since).getTime() : NaN;
   const added = Number.isNaN(sinceMs) ? 0 : waiting.filter((p) => new Date(p.created_at).getTime() > sinceMs).length;
   return { pending: waiting.length, approved: papers.length - waiting.length, byCategory, scheduledDays, added };
+}
+
+/**
+ * since(날짜) 부터 지금까지 이미 나간 논문의 분야별 수. "빠진 만큼 채우기"가 이번 주기(auto-stock.ts cycleStart)에 나간 것까지 더해
+ * 어느 분야가 모자란지 세는 데 쓴다.
+ */
+export async function readPublishedByCategory(sb: SupabaseClient, since: string, now = new Date()): Promise<Partial<Record<FindCategory, number>>> {
+  const out: Partial<Record<FindCategory, number>> = {};
+  const { data: issueRows } = await sb.from("briefing_issues").select("id, issue_date, status, scheduled_at").gte("issue_date", since).lte("issue_date", kstDate(now));
+  const visible = ((issueRows as Pick<BriefingIssue, "id" | "issue_date" | "status" | "scheduled_at">[] | null) ?? []).filter((i) => isIssueVisible(i, now));
+  if (visible.length === 0) return out;
+  const { data: rows } = await sb.from("briefing_papers").select("review_status, rejected_at, admin_memo, category").in("issue_id", visible.map((i) => i.id));
+  for (const p of (rows as { review_status: string; rejected_at: string | null; admin_memo: string | null; category: string | null }[] | null) ?? []) {
+    if (p.rejected_at || p.review_status !== "reviewed") continue;
+    const c = parseAutoMemo(p.admin_memo)?.category ?? p.category;
+    if (isFindCategory(c)) out[c] = (out[c] ?? 0) + 1;
+  }
+  return out;
 }
 
 const scheduledLine = (days: number) => (days > 0 ? `지금 앞으로 ${days}일치가 예약돼 있어요.` : "지금 예약된 날이 없어요. 승인한 논문부터 가까운 날에 들어가요.");

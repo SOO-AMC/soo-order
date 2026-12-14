@@ -236,3 +236,43 @@ describe("자동 배치 (날짜 고정이 아닌 논문, 2026-11-30~)", () => {
     expect(legacy.queueIds).toEqual(["a", "b"]);
   });
 });
+
+describe("자동 배치: 분야가 돌아가며 나간다 (2026-12-14 사용자 결정)", () => {
+  /** 검수한 순서 = 넘긴 순서 */
+  const floats = (fields: string[]): PlanPaper[] =>
+    fields.map((category, i) => ({ id: `${category[0]}${i}`, issueDate: QUEUE_DATE, order: i + 1, reviewed: true, hasCard: true, pinned: false, reviewedAt: `2026-11-15T00:${String(i).padStart(2, "0")}:00Z`, category }));
+  const cap = (extra: object = {}) => ({ perDay: 1, counts: {}, lockedDates: new Set<string>(), ...extra });
+  const order = (plan: ReturnType<typeof settlePlan>) => plan.days.map((d) => d.paperIds.join(","));
+
+  it("분야마다 2건이면 내과→외과→영상→응급 순서로 돌아간다 (검수한 순서와 상관없이)", () => {
+    const plan = settlePlan({ papers: floats(["surgery", "surgery", "imaging", "imaging", "emergency", "emergency", "internal", "internal"]), now: BEFORE, capacity: cap() });
+    expect(order(plan)).toEqual(["i6", "s0", "i2", "e4", "i7", "s1", "i3", "e5"]);
+  });
+
+  it("어제 나간 분야와 같은 분야로 시작하지 않는다 (잠긴 날의 분야를 본다)", () => {
+    const papers = floats(["surgery", "imaging", "surgery"]);
+    // 2026-11-16 07:00 → 오늘(11-16)부터 놓는다. 어제(11-15)는 외과가 나갔다
+    const plan = settlePlan({ papers, now: BEFORE, capacity: cap({ lockedDates: new Set(["2026-11-15"]), lockedFields: { "2026-11-15": ["surgery"] } }) });
+    expect(order(plan)).toEqual(["i1", "s0", "s2"]);
+    // 08:30 뒤에는 내일부터 놓고, 오늘 나간 것이 앞 자리다
+    const later = settlePlan({ papers, now: AFTER, capacity: cap({ lockedDates: new Set(["2026-11-16"]), lockedFields: { "2026-11-16": ["imaging"] } }) });
+    expect(later.days.map((d) => d.date)).toEqual(["2026-11-17", "2026-11-18", "2026-11-19"]);
+    expect(order(later)).toEqual(["s0", "i1", "s2"]);
+  });
+
+  it("한 분야가 많으면 그 분야를 먼저 사이사이에 놓아 끝에 몰리지 않게 한다", () => {
+    const plan = settlePlan({ papers: floats(["imaging", "surgery", "surgery", "surgery"]), now: BEFORE, capacity: cap() });
+    expect(order(plan)).toEqual(["s1", "i0", "s2", "s3"]);
+  });
+
+  it("날짜를 고정한 논문의 분야도 앞 자리로 본다", () => {
+    const pinned: PlanPaper = { id: "p", issueDate: "2026-11-16", order: 1, reviewed: true, hasCard: true, category: "internal" };
+    const plan = settlePlan({ papers: [pinned, ...floats(["internal", "surgery"])], now: BEFORE, capacity: cap() });
+    expect(order(plan)).toEqual(["p", "s1", "i0"]);
+  });
+
+  it("분야가 없는 논문끼리는 예전처럼 검수한 순서대로", () => {
+    const papers = floats(["x", "x", "x"]).map((p) => ({ ...p, category: null }));
+    expect(order(settlePlan({ papers, now: BEFORE, capacity: cap() }))).toEqual(["x0", "x1", "x2"]);
+  });
+});

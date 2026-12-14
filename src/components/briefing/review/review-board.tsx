@@ -539,7 +539,7 @@ function ScheduleView({
   return (
     <div className="space-y-3">
       <p className="px-1 text-[13px] leading-relaxed text-muted-foreground">
-        날마다 몇 건 나갈지 정해요(0 = 그날은 쉼). <b className="text-foreground">자동</b> 논문은 비어 있는 가장 가까운 날로 알아서 옮겨지고, <b className="text-foreground">고정</b> 논문은 그 날에 그대로 있어요.
+        날마다 몇 건 나갈지 정해요(0 = 그날은 쉼). <b className="text-foreground">자동</b> 논문은 비어 있는 가장 가까운 날부터, 같은 분야가 이틀 연속 나가지 않게 알아서 놓여요(다른 논문을 승인하면 날짜가 바뀔 수 있어요). <b className="text-foreground">고정</b> 논문은 그 날에 그대로 있어요.
         <br />
         승인한 논문도 발행 전이면 뺄 수 있어요: <Undo2 className="inline size-3.5 align-[-2px]" /> = 승인 취소(검수 대기로) · <X className="inline size-3.5 align-[-2px] text-status-late" /> = 빼기(발행하지 않고, 모자란 만큼 새 논문을 찾아요).
       </p>

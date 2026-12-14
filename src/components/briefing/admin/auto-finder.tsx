@@ -11,6 +11,8 @@ import { CATEGORY_LABEL } from "@/lib/briefing/schema";
 
 type Found = { paperId: string; headline: string | null; ai: boolean; detail: string; reason: string | null; url: string | null };
 type Row = { working: boolean; error: string; found: Found[] };
+/** 한 번 찾은 결과: 못 찾았으면 이유와, 카드를 못 만든 논문(DOI — 다시 찾을 때 건너뛴다) */
+type FindOutcome = { ok: true } | { ok: false; error: string; reason?: string; tried: string[] };
 
 const empty = (): Record<FindCategory, Row> => ({
   internal: { working: false, error: "", found: [] },
@@ -21,7 +23,7 @@ const empty = (): Record<FindCategory, Row> => ({
 
 /**
  * 검수할 논문 찾기 — 내과·외과·영상·응급 분야마다 최근 논문을 1건씩 찾아 카드로 만들어 **검수 대기**에 넣는다.
- * 날짜는 정하지 않는다: 검수에서 승인하면 앱이 자리가 남은 가장 가까운 날에 넣는다(2026-11-30~).
+ * 날짜는 정하지 않는다: 검수에서 승인하면 앱이 자리가 남은 가장 가까운 날부터, 분야가 돌아가며 나가게 넣는다(2026-11-30~, 분야 섞기는 12-14~).
  * 분야마다 서버를 한 번씩 차례로 부른다(분야당 30초 안팎).
  */
 export function AutoFinder({
@@ -43,14 +45,14 @@ export function AutoFinder({
   const working = busy || disabled;
   const setRow = (c: FindCategory, patch: Partial<Row>) => setRows((r) => ({ ...r, [c]: { ...r[c], ...patch } }));
 
-  /** 찾았으면 null, 못 찾았으면 그 이유 */
-  const findOne = async (category: FindCategory, replaceId?: string): Promise<string | null> => {
+  /** skip = 방금 카드를 못 만든 논문(DOI) — 같은 분야를 다시 찾을 때 다른 후보를 보게 한다 */
+  const findOne = async (category: FindCategory, replaceId?: string, skip?: string[]): Promise<FindOutcome> => {
     setRow(category, { working: true, error: "" });
     try {
-      const res = await findBriefingPaper(category, replaceId ?? null);
+      const res = await findBriefingPaper(category, replaceId ?? null, skip);
       if (!res.ok) {
         setRow(category, { working: false, error: res.error });
-        return res.error;
+        return { ok: false, error: res.error, reason: res.reason, tried: res.tried ?? [] };
       }
       const d = res.data;
       const item: Found = {
@@ -65,11 +67,11 @@ export function AutoFinder({
         const list = replaceId ? r[category].found.map((f) => (f.paperId === replaceId ? item : f)) : [...r[category].found, item];
         return { ...r, [category]: { working: false, error: "", found: list } };
       });
-      return null;
+      return { ok: true };
     } catch {
       const error = "처리하지 못했어요. 다시 눌러 주세요.";
       setRow(category, { working: false, error });
-      return error;
+      return { ok: false, error, tried: [] };
     }
   };
 
@@ -101,40 +103,61 @@ export function AutoFinder({
     try {
       const res = await prefindCategories(mode);
       if (!res.ok) return setFillNote(res.error);
-      const { have, target, categories } = res.data;
+      const { have, target, categories, urgent } = res.data;
       if (categories.length === 0) return setFillNote(`이미 충분해요. 검수 대기 + 승인 예정 ${have}건 (목표 ${target}건)`);
       setFillNote(`${categories.length}건 찾는 중… (지금 ${have}건, 목표 ${target}건)`);
       const counts = { ...res.data.byCategory };
-      /** 이번에 못 찾은 분야와 그 이유 — 그 분야는 다시 찾지 않고 다른 분야로 자리를 채운다(fillOrder) */
-      const failed = new Map<FindCategory, string>();
-      const ok = await whileBusy(async () => {
-        let found = 0;
-        for (const [i, planned] of categories.entries()) {
-          for (const c of fillOrder(planned, counts, [...failed.keys()])) {
-            const error = await findOne(c);
-            if (error) {
-              failed.set(c, error);
-              continue;
-            }
+      /** 이번에는 더 찾지 않는 분야와 그 이유 (2026-12-14 사용자 결정: 못 찾은 자리는 다른 분야로 채우지 않고 비워 둔다 — 다음 채우기 때 같은 분야로 다시 찾는다) */
+      const gaveUp = new Map<FindCategory, string>();
+      /** 이번에 카드를 못 만든 논문(DOI) — 같은 분야를 한 번 더 찾을 때 건너뛴다 */
+      const tried = new Map<FindCategory, string[]>();
+      /** 한 분야를 찾는다. 카드를 못 만들었으면 그 논문들을 빼고 한 번 더 */
+      const tryField = async (c: FindCategory): Promise<boolean> => {
+        for (let attempt = 0; attempt < 2 && !gaveUp.has(c); attempt++) {
+          const r = await findOne(c, undefined, tried.get(c));
+          if (r.ok) {
             counts[c] = (counts[c] ?? 0) + 1;
-            found++;
-            break;
+            return true;
           }
-          // 네 분야 모두 못 찾았으면 남은 자리도 못 채운다
-          if (failed.size === FIND_CATEGORIES.length) break;
+          tried.set(c, [...(tried.get(c) ?? []), ...r.tried]);
+          // 맞는 후보가 없거나 건너뛸 논문을 모르면 다시 찾아도 같은 결과다
+          if (attempt === 1 || r.tried.length === 0) gaveUp.set(c, r.error);
+        }
+        return false;
+      };
+      const out = await whileBusy(async () => {
+        let found = 0;
+        const missed: FindCategory[] = [];
+        for (const [i, planned] of categories.entries()) {
+          if (await tryField(planned)) found++;
+          else missed.push(planned);
           if (i + 1 < categories.length) setFillNote(`찾는 중… ${i + 1}/${categories.length}건 (1건에 30초쯤, 끝나면 이 줄이 "채우기 끝"으로 바뀌어요)`);
         }
-        return found;
+        // 마지막 수단: 다음에 나갈 날 몫도 없으면 그만큼만 다른 분야로 채운다 (날을 비우지 않으려고)
+        let swapped = 0;
+        while (missed.length > 0 && found < urgent) {
+          const planned = missed[0];
+          let done = false;
+          for (const c of fillOrder(planned, counts, [...gaveUp.keys()])) {
+            if (await tryField(c)) {
+              done = true;
+              break;
+            }
+          }
+          if (!done) break;
+          missed.shift();
+          found++;
+          swapped++;
+        }
+        return { found, missed, swapped };
       });
       const short = (c: FindCategory) => CATEGORY_LABEL[c].ko.replace("·중환자", "");
-      const missed = categories.length - ok;
-      const tail =
-        missed > 0
-          ? ` (${missed}건은 못 찾았어요 — ${[...failed].map(([c, error]) => `${short(c)}: ${error}`).join(" / ")})`
-          : failed.size > 0
-            ? ` (${[...failed.keys()].map(short).join("·")} 분야는 못 찾아 다른 분야로 채웠어요)`
-            : "";
-      setFillNote(`채우기 끝: ${ok}건을 검수 대기에 넣었어요${tail}.`);
+      const missedBy = FIND_CATEGORIES.map((c) => [c, out.missed.filter((m) => m === c).length] as const).filter(([, n]) => n > 0);
+      const notes: string[] = [];
+      if (out.swapped > 0) notes.push(`${out.swapped}건은 찾던 분야가 없어 다른 분야로 채웠어요`);
+      if (missedBy.length > 0)
+        notes.push(`${missedBy.map(([c, n]) => `${short(c)} ${n}건`).join("·")}은 못 찾았어요 — 다음 채우기 때 같은 분야로 다시 찾아요. ${missedBy.map(([c]) => `${short(c)}: ${gaveUp.get(c) ?? "찾지 못했어요"}`).join(" / ")}`);
+      setFillNote(`채우기 끝: ${out.found}건을 검수 대기에 넣었어요${notes.length > 0 ? ` (${notes.join(" · ")})` : ""}.`);
     } catch {
       setFillNote("채우지 못했어요. 잠시 뒤 다시 눌러 주세요.");
     }
@@ -216,9 +239,9 @@ export function AutoFinder({
         <span className="text-[13px] text-muted-foreground">PubMed에 등록된 논문만 고르고, 출처는 PubMed 정보 그대로 적어요.</span>
       </div>
       <p className="mt-2 text-[13px] text-muted-foreground">
-        모자란 만큼 채우기 = 검수 대기 + 승인 예정이 &quot;일주일치&quot;(하루 1건이면 7건, 오늘 아침 것이 아직 안 나갔으면 그것까지 8건)가 되도록 적은 분야부터 고르게 찾아요. 한 분야에서 못 찾으면 다른 분야로 그 자리를 채워요. 1건에 30초쯤 걸려요. Aside 루틴이 월요일 새벽 이 버튼을 눌러요.
+        모자란 만큼 채우기 = 검수 대기 + 승인 예정이 &quot;일주일치&quot;(하루 1건이면 7건, 오늘 아침 것이 아직 안 나갔으면 그것까지 8건)가 되도록 네 분야가 같은 수가 되도록 적은 분야부터 찾아요. 한 분야에서 못 찾으면 그 자리는 비워 두고 다음 채우기 때 같은 분야로 다시 찾아요(다음에 나갈 논문도 없을 때만 다른 분야로 채워요). 1건에 30초쯤 걸려요. Aside 루틴이 월요일 새벽 이 버튼을 눌러요.
         <br />
-        빠진 만큼 채우기 = 검수에서 빼서 이번 주(다음 월요일까지) 나갈 논문이 모자랄 때만 그 차이만큼 찾아요. 날마다 1건씩 나가며 줄어드는 것은 채우지 않아요. Aside 루틴이 매일 이 버튼을 누르고, 새로 넣은 게 있으면 원장님께 알려요.
+        빠진 만큼 채우기 = 검수에서 빼거나 지워서 이번 주(다음 월요일까지) 나갈 논문이 모자랄 때만 그 차이만큼, 빠진 분야 그대로 찾아요. 날마다 1건씩 나가며 줄어드는 것은 채우지 않아요. Aside 루틴이 매일 이 버튼을 누르고, 새로 넣은 게 있으면 원장님께 알려요.
       </p>
       {fillNote && (
         <p role="status" data-fill-result className="mt-2 text-[13px] font-semibold text-status-doing">

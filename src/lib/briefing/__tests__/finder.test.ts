@@ -194,6 +194,21 @@ describe("찾기 전체 (가짜 PubMed, AI 없이)", () => {
     const body = pages[key];
     return { ok: body !== undefined, status: body === undefined ? 404 : 200, text: async () => body ?? "" };
   };
+  it("PubMed 에 최근 올라온 순으로 받는다 (발행일 순이면 J Vet Intern Med 가 뒤로 밀려 내과 후보에 못 든다)", async () => {
+    const urls: string[] = [];
+    const spy: FetchLike = async (url) => {
+      urls.push(url);
+      return { ok: true, status: 200, text: async () => '{"esearchresult":{"idlist":[]}}' };
+    };
+    await findPaper("internal", { today: "2026-11-25", used: { dois: [], titles: [] } }, { provider: "rule", fetchImpl: spy });
+    const searches = urls.filter((u) => u.includes("esearch"));
+    expect(searches).toHaveLength(2);
+    for (const u of searches) {
+      const p = new URL(u).searchParams;
+      expect(p.get("sort")).toBeNull();
+      expect(p.get("datetype")).toBe("edat");
+    }
+  });
   it("수의학 논문으로 카드를 만들고 출처·분야를 고정한다", async () => {
     const r = await findPaper(
       "emergency",
@@ -220,6 +235,19 @@ describe("찾기 전체 (가짜 PubMed, AI 없이)", () => {
     const down = await findPaper("internal", { today: "2026-11-25", used: { dois: [], titles: [] } }, { provider: "rule", fetchImpl: fakeFetch({}) });
     expect(down).toEqual({ ok: false, reason: "search-failed" });
   });
+  it("카드를 못 만들면 그 논문들(DOI)과 이유를 돌려주고, skip 으로 넘기면 그 논문은 다시 보지 않는다", async () => {
+    const pages = {
+      "vet-search": JSON.stringify({ esearchresult: { idlist: ["5", "6"] } }),
+      "human-search": JSON.stringify({ esearchresult: { idlist: [] } }),
+      "fetch:5,6": xmlOf(article({ pmid: "5" }), article({ pmid: "6", title: "Another canine study of something else" })),
+    };
+    // AI 가 형식에 안 맞는 답만 하는 경우: 고르기는 가장 최근 논문으로, 카드는 후보마다 버려진다
+    const deps = { provider: "anthropic" as const, client: fakeClient("형식이 아닌 답") as never, fetchImpl: fakeFetch(pages), unpaywallEmail: null };
+    const failed = await findPaper("internal", { today: "2026-11-25", used: { dois: [], titles: [] } }, deps);
+    expect(failed).toEqual({ ok: false, reason: "card-failed", detail: ["invalid-json", "invalid-json"], tried: ["10.2460/javma.5", "10.2460/javma.6"] });
+    const again = await findPaper("internal", { today: "2026-11-25", used: { dois: [], titles: [] }, skip: ["10.2460/javma.5", "10.2460/javma.6"] }, deps);
+    expect(again).toEqual({ ok: false, reason: "no-candidates" });
+  });
 });
 
 describe("영어 숫자 낱말", () => {
@@ -230,6 +258,39 @@ describe("영어 숫자 낱말", () => {
     if (!card.ok) throw new Error(card.error);
     expect(checkFidelity("Five dogs were treated.", card.card).filter((w) => w.type === "number")).toEqual([]);
     expect(checkFidelity("Dogs were treated.", card.card).filter((w) => w.type === "number")).toHaveLength(1);
+  });
+
+  it("이어 쓴 수·once·none 도 읽는다 (2026-12-14: 이 말들 때문에 내과 카드가 연달아 버려졌다)", async () => {
+    const { checkFidelity, numberWordTokens } = await import("../fidelity");
+    expect(numberWordTokens("Fifty-five dogs")).toContain("55");
+    expect(numberWordTokens("twenty three cats")).toContain("23");
+    expect(numberWordTokens("One hundred and twelve dogs; two hundred cats; three hundred forty-one samples")).toEqual(expect.arrayContaining(["112", "200", "341"]));
+    const numberWarnings = (raw: string, headline: string, studyType: string | null = null) => {
+      const card = parseCard({ schemaVersion: 1, category: "internal", headline, lead: null, layoutVariant: "minimal", blocks: [], source: { studyType } });
+      if (!card.ok) throw new Error(card.error);
+      return checkFidelity(raw, card.card).filter((w) => w.type === "number").map((w) => w.token);
+    };
+    expect(numberWarnings("Fifty-five dogs received methotrexate once weekly.", "개 55마리에 주 1회 투여했습니다")).toEqual([]);
+    expect(numberWarnings("Leakage was seen in none of the high-dose dogs.", "고용량군 0마리에서 확인됐습니다")).toEqual([]);
+    // 55 는 fifty 와 five 가 따로 있다고 통과하지 않는다
+    expect(numberWarnings("Fifty dogs and five cats were included.", "개 55마리를 봤습니다")).toEqual(["55"]);
+  });
+
+  it("증례 보고(a cat)의 1마리·1례는 통과하지만 세는 말이 아닌 1 은 걸린다", async () => {
+    const { checkFidelity } = await import("../fidelity");
+    const numberWarnings = (raw: string, headline: string, studyType: string | null = null) => {
+      const card = parseCard({ schemaVersion: 1, category: "internal", headline, lead: null, layoutVariant: "minimal", blocks: [], source: { studyType } });
+      if (!card.ok) throw new Error(card.error);
+      return checkFidelity(raw, card.card).filter((w) => w.type === "number").map((w) => w.token);
+    };
+    const raw = "A 7-year-old cat was presented with refractory cutaneous nocardiosis.";
+    expect(numberWarnings(raw, "고양이 1마리 증례가 보고됐습니다", "증례 보고(고양이 1마리)")).toEqual([]);
+    expect(numberWarnings(raw, "증례 1례에서 수술 뒤 호전됐습니다")).toEqual([]);
+    expect(numberWarnings(raw, "1 mg/kg 을 투여했습니다")).toEqual(["1"]);
+    expect(numberWarnings(raw, "재발률은 1%였습니다")).toEqual(["1"]);
+    expect(numberWarnings(raw, "1년 뒤 재발했습니다")).toEqual(["1"]);
+    // 한국어 요약문(관사가 없다)에서는 예전 그대로
+    expect(numberWarnings("고양이 증례를 보고했다.", "고양이 1마리 증례가 보고됐습니다")).toEqual(["1"]);
   });
 });
 

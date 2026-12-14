@@ -28,14 +28,14 @@ export type QueueFindOk = {
   /** true = AI 카드, false = AI 없이 초록 문장 그대로 만든 카드(검수 때 고쳐서 승인하는 게 좋다) */
   ready: boolean;
 };
-export type QueueFindResult = { ok: true; data: QueueFindOk } | { ok: false; error: string; reason?: "no-candidates" | "search-failed" | "failed" };
+export type QueueFindResult = { ok: true; data: QueueFindOk } | { ok: false; error: string; reason?: "no-candidates" | "search-failed" | "failed"; /** 카드를 못 만든 이유 코드 (후보마다) */ detail?: string[]; /** 카드를 못 만든 논문의 DOI (다시 찾을 때 skip 으로 넘긴다) */ tried?: string[] };
 
 export const PAPER_COLS =
   "id, issue_id, display_order, raw_summary_text, raw_text_hash, headline, card_content, previous_card_content, layout_variant, category, source_url, doi, admin_memo, generation_status, ai_provider_info, review_status, reviewed_by, reviewed_at, created_by, created_at, updated_at";
 const NOT_READY = "아직 준비되지 않았어요. supabase/migrate-briefing-planner.sql 을 먼저 실행해 주세요.";
 const hashOf = (text: string) => createHash("sha256").update(text).digest("hex");
 
-export async function findIntoQueue(sb: SupabaseClient, opts: { category: FindCategory; userId: string | null; replaceId?: string | null }): Promise<QueueFindResult> {
+export async function findIntoQueue(sb: SupabaseClient, opts: { category: FindCategory; userId: string | null; replaceId?: string | null; /** 이번에는 건너뛸 논문의 DOI (방금 카드를 못 만든 것) */ skip?: string[] }): Promise<QueueFindResult> {
   const { category, userId } = opts;
   if (!(await loadPlanConfig(sb)).ready) return { ok: false, error: NOT_READY };
   const label = CATEGORY_LABEL[category].ko;
@@ -60,7 +60,7 @@ export async function findIntoQueue(sb: SupabaseClient, opts: { category: FindCa
 
   const found = await findPaper(
     category,
-    { today: kstDate(), used: { dois: used.map((u) => u.doi ?? "").filter(Boolean), titles: used.map((u) => u.stitle ?? "").filter(Boolean) } },
+    { today: kstDate(), used: { dois: used.map((u) => u.doi ?? "").filter(Boolean), titles: used.map((u) => u.stitle ?? "").filter(Boolean) }, skip: opts.skip },
     { provider: configuredProvider() }
   );
   if (!found.ok) {
@@ -71,7 +71,7 @@ export async function findIntoQueue(sb: SupabaseClient, opts: { category: FindCa
         : reason === "search-failed"
           ? "논문 데이터베이스(PubMed)에 연결하지 못했어요. 잠시 뒤 다시 눌러 주세요."
           : "카드를 만들지 못했어요. 다시 눌러 주세요.";
-    return { ok: false, error: msg, reason };
+    return { ok: false, error: msg, reason, ...(found.reason === "card-failed" && found.detail?.length ? { detail: found.detail } : {}), ...(found.reason === "card-failed" && found.tried?.length ? { tried: found.tried } : {}) };
   }
 
   // 같은 논문은 두 번 들어가지 않는다: 찾는 동안(30초 안팎) 다른 창·크론이 같은 논문을 넣었을 수 있어 저장 직전에 한 번 더 본다

@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { kstDate } from "./kst";
+import { addDays, kstDate } from "./kst";
 import { planChanges, settlePlan, type CurrentIssue, type Plan, type PlanMove, type PlanPaper } from "./planner";
 import { DEFAULT_PLAN_SETTINGS, LEGACY_LIMITS, PER_DAY_RANGE, PLAN_LIMITS, QUEUE_DATE, type IssueStatus, type PlanSettings, type PublishLimits } from "./types";
 
@@ -65,9 +65,9 @@ export async function syncPlan(
   if (!config.ready) return { ready: false, changed: false, config };
 
   const today = kstDate(now);
-  // 아직 발행 전인 묶음 전부 + 오늘 이후의 발행된 묶음(그 날짜는 건너뛰어야 한다)
+  // 아직 발행 전인 묶음 전부 + 어제 이후의 발행된 묶음(오늘 이후는 건너뛰어야 하고, 어제·오늘 나간 분야는 다음 날 같은 분야를 피하려고 본다)
   // planned_count·date_pinned 는 migrate-briefing-review.sql 이후에만 있다 → 없으면 예전처럼(자동 배치 없이) 돈다
-  const issueFilter = `status.neq.published,issue_date.gte.${today}`;
+  const issueFilter = `status.neq.published,issue_date.gte.${addDays(today, -1)}`;
   let review = true;
   let issueRes = await sb.from("briefing_issues").select("id, issue_date, status, scheduled_at, planned_count").or(issueFilter);
   if (issueRes.error?.code === "42703") {
@@ -88,18 +88,23 @@ export async function syncPlan(
   const dateOf = new Map(open.map((i) => [i.id, i.issue_date]));
 
   let papers: PlanPaper[] = [];
+  /** 잠긴 날(어제 이후에 이미 나간 날)에 실린 논문의 분야 */
+  const lockedFields: Record<string, (string | null)[]> = {};
+  const lockedOf = new Map(issues.filter(isLocked).map((i) => [i.id, i.issue_date]));
   if (open.length > 0) {
     // has = 카드가 있으면 1, 없으면 null (카드 전체를 읽지 않는다)
     const { data: paperRows, error: paperErr } = await sb
       .from("briefing_papers")
-      .select(`id, issue_id, display_order, review_status, has:card_content->schemaVersion${review ? ", date_pinned, reviewed_at, rejected_at" : ""}`)
-      .in("issue_id", open.map((i) => i.id));
+      .select(`id, issue_id, display_order, review_status, category, has:card_content->schemaVersion${review ? ", date_pinned, reviewed_at, rejected_at" : ""}`)
+      .in("issue_id", [...open.map((i) => i.id), ...lockedOf.keys()]);
     if (paperErr) {
       console.error("[briefing] 배치: 논문 조회 실패:", paperErr.message);
       return { ready: true, changed: false, error: "failed", config };
     }
-    type Row = { id: string; issue_id: string; display_order: number; review_status: string; has: unknown; date_pinned?: boolean; reviewed_at?: string | null; rejected_at?: string | null };
-    papers = ((paperRows as unknown as Row[] | null) ?? []).map((p) => ({
+    type Row = { id: string; issue_id: string; display_order: number; review_status: string; category: string | null; has: unknown; date_pinned?: boolean; reviewed_at?: string | null; rejected_at?: string | null };
+    const rows = (paperRows as unknown as Row[] | null) ?? [];
+    for (const p of rows.filter((p) => lockedOf.has(p.issue_id)).sort((a, b) => a.display_order - b.display_order)) (lockedFields[lockedOf.get(p.issue_id)!] ??= []).push(p.category);
+    papers = rows.filter((p) => dateOf.has(p.issue_id)).map((p) => ({
       id: p.id,
       issueDate: dateOf.get(p.issue_id) ?? QUEUE_DATE,
       order: p.display_order,
@@ -108,13 +113,14 @@ export async function syncPlan(
       pinned: p.date_pinned ?? true,
       reviewedAt: p.reviewed_at ?? null,
       rejected: !!p.rejected_at,
+      category: p.category,
     }));
   }
 
   // 날짜별 건수 (비어 있으면 하루 기본 건수)
   const counts: Record<string, number> = {};
   for (const i of issues as (IssueRow & { planned_count?: number | null })[]) if (typeof i.planned_count === "number") counts[i.issue_date] = i.planned_count;
-  const capacity = review ? { perDay: config.settings.perDay, counts, lockedDates } : undefined;
+  const capacity = review ? { perDay: config.settings.perDay, counts, lockedDates, lockedFields } : undefined;
 
   const plan = settlePlan({ papers, now, moves: opts.moves, capacity });
   const current: CurrentIssue[] = open.map((i) => ({ date: i.issue_date, status: i.status as "draft" | "scheduled", scheduledAt: i.scheduled_at }));
