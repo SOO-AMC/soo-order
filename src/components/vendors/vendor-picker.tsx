@@ -76,6 +76,11 @@ export function VendorPicker({ value, onChange, options, onRegistered, placehold
   const pick = (name: string) => {
     onChange(name);
     setOpen(false);
+    // 골라서 닫힐 때는 onOpenChange 가 불리지 않는다 → 여기서 검색어를 비운다.
+    // 안 비우면 다른 품목에서 다시 열었을 때 앞에서 적은 글자가 남아 있다(주문 패널은 같은 고르기를 계속 쓴다).
+    setQ("");
+    setError("");
+    setActive(-1);
   };
 
   const register = async () => {
