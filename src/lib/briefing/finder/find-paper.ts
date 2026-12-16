@@ -36,7 +36,7 @@ export type FindPaperDeps = {
 
 export async function findPaper(
   category: FindCategory,
-  ctx: { today: string; used: { dois: string[]; titles: string[] }; skip?: string[] },
+  ctx: { today: string; used: { dois: string[]; titles: string[] }; skip?: string[]; /** 지금까지의 추천·비추천·반려 사유 글 — AI 가 고를 때 참고한다 */ feedback?: string | null },
   deps: FindPaperDeps
 ): Promise<FindPaperResult> {
   const range = { from: addDays(ctx.today, -RECENT_DAYS), to: ctx.today };
@@ -59,7 +59,7 @@ export async function findPaper(
   if (pool.length === 0) return { ok: false, reason: "no-candidates" };
 
   const useAi = deps.provider === "anthropic";
-  let choice = await chooseCandidate(category, pool, { useAi, client: deps.client });
+  let choice = await chooseCandidate(category, pool, { useAi, client: deps.client, feedback: ctx.feedback });
   if (!choice) return { ok: false, reason: "no-candidates" };
   // AI 를 쓰는데 카드가 실패하면(초록에 없는 숫자 등) 영어 문장 카드를 남기지 않고 다른 후보로 (최대 3건).
   // 다음 후보도 남은 목록에서 AI 가 다시 고른다 — 차례대로 집으면 증례·실험 논문만 싣는 조건(choose.ts)이 빠진다
@@ -99,7 +99,7 @@ export async function findPaper(
     if (c.doi) tried.push(c.doi);
     left = left.filter((p) => p !== c);
     if (i + 1 >= maxTries) break;
-    const next = await chooseCandidate(category, left, { useAi, client: deps.client });
+    const next = await chooseCandidate(category, left, { useAi, client: deps.client, feedback: ctx.feedback });
     if (!next) break;
     choice = next;
   }

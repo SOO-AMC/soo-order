@@ -38,6 +38,7 @@ id, type(received/sent), record_date, hospital_name(표준 이름), `hospital_id
 - `briefing_issues.planned_count`: 그날 건수(0~6, 0 = 쉼). 없으면 `briefing_settings.papers_per_day`(기본 1)
 - `briefing_review_links`: token_hash(sha256)·label·expires_at·revoked_at·last_used_at (+ `migrate-briefing-review-notify.sql`: token_enc(알림 메시지용 링크만 암호화한 비밀값). notify_email·last_notified_at 은 쓰지 않음) — **정책 없음 = 서버만**. 검수 링크 `/review/비밀값`
 - `briefing_apply_plan()` 은 관리자 또는 service_role 만
+- `briefing_feedback`(`supabase/migrate-briefing-feedback.sql`): 논문 추천·비추천 — paper_id, user_id(앱 직원) 또는 voter_key(공개 링크 브라우저 해시) 중 하나, vote(up/down), reason(200자), updated_at. UNIQUE(paper_id,user_id)·(paper_id,voter_key). **정책 없음 = 서버만**. 논문을 고르는 AI 가 최근 120일을 참고한다
 
 ## activity_logs
 id, user_id, user_name, category(auth/order/dispatch/inspection/return/account/price/blood/leave), action, description, metadata(JSONB), created_at

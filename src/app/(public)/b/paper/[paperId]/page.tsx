@@ -5,6 +5,8 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { PaperCard } from "@/components/briefing/paper-card";
 import { PaperDetail } from "@/components/briefing/paper-detail";
 import { CopyLinkButton } from "@/components/briefing/copy-link-button";
+import { FeedbackBox } from "@/components/briefing/feedback-box";
+import { feedbackReady } from "@/lib/briefing/feedback-store";
 import { fetchPublicPaper } from "@/lib/briefing/public-reader";
 import { PUBLIC_SITE_TITLE, publicMetadata } from "@/lib/briefing/public-meta";
 import { formatIssueDate } from "@/lib/briefing/kst";
@@ -24,7 +26,7 @@ export async function generateMetadata({ params }: { params: Promise<{ paperId: 
 /** 공개: 논문 1건 — 카드 + 해설(긴 해설·임상적 의미·출처·원제·근거 수준·교신저자) */
 export default async function PublicPaperPage({ params }: { params: Promise<{ paperId: string }> }) {
   const { paperId } = await params;
-  const found = await fetchPublicPaper(paperId);
+  const [found, canVote] = await Promise.all([fetchPublicPaper(paperId), feedbackReady()]);
   if (!found) notFound();
   const { paper, date, index, total, prev, next } = found;
   const label = formatIssueDate(date);
@@ -39,6 +41,8 @@ export default async function PublicPaperPage({ params }: { params: Promise<{ pa
       </div>
       {/* 닫기 → 그날 브리핑의 이 카드 자리로 (QR·링크로 바로 들어왔어도 갈 곳이 있다) */}
       <PaperDetail card={paper.card} id="detail" closeHref={`/b/${date}#p-${paper.id}`} className="mt-4" />
+      {/* 추천 / 비추천 — 로그인 없이 누른다. 누른 것은 이 브라우저만 기억한다 */}
+      {canVote && <FeedbackBox paperId={paper.id} mode="public" className="mt-4" />}
       <div className="mt-4 flex flex-wrap gap-2">
         <CopyLinkButton
           path={`/b/paper/${paper.id}`}

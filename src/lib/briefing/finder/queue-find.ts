@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { configuredProvider } from "@/lib/briefing/designer";
+import { loadFeedbackNote } from "@/lib/briefing/feedback-store";
 import { findPaper } from "@/lib/briefing/finder/find-paper";
 import { RECENT_DAYS, autoMemo, type FindCategory } from "@/lib/briefing/finder/sources";
 import { kstDate } from "@/lib/briefing/kst";
@@ -58,10 +59,14 @@ export async function findIntoQueue(sb: SupabaseClient, opts: { category: FindCa
   const { data: usedRows } = await sb.from("briefing_papers").select("doi, stitle:card_content->source->>title").limit(5000);
   const used = (usedRows as { doi: string | null; stitle: string | null }[] | null) ?? [];
 
+  // 지금까지의 추천·비추천과 검수에서 뺀 사유 — AI 가 고를 때 참고한다 (AI 를 안 쓰면 읽지 않는다)
+  const provider = configuredProvider();
+  const feedback = provider === "anthropic" ? await loadFeedbackNote(sb, category) : null;
+
   const found = await findPaper(
     category,
-    { today: kstDate(), used: { dois: used.map((u) => u.doi ?? "").filter(Boolean), titles: used.map((u) => u.stitle ?? "").filter(Boolean) }, skip: opts.skip },
-    { provider: configuredProvider() }
+    { today: kstDate(), used: { dois: used.map((u) => u.doi ?? "").filter(Boolean), titles: used.map((u) => u.stitle ?? "").filter(Boolean) }, skip: opts.skip, feedback },
+    { provider }
   );
   if (!found.ok) {
     const reason = found.reason === "no-candidates" ? "no-candidates" : found.reason === "search-failed" ? "search-failed" : "failed";

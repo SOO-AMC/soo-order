@@ -8,8 +8,10 @@ import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/page-header";
 import { PaperCard, sourceHref } from "@/components/briefing/paper-card";
 import { PaperDetail } from "@/components/briefing/paper-detail";
+import { FeedbackBox } from "@/components/briefing/feedback-box";
 import { BookmarkButton } from "@/components/briefing/reader/reader-parts";
 import { markPaperRead, type ReaderIssue } from "@/lib/actions/briefing-reader-actions";
+import type { FeedbackState } from "@/lib/briefing/feedback";
 import { formatIssueDate } from "@/lib/briefing/kst";
 import { progressLabel } from "@/lib/briefing/publish-rules";
 import { copyText } from "@/lib/utils/clipboard";
@@ -26,6 +28,8 @@ export function PaperViewer({ issue, initialIndex }: { issue: ReaderIssue; initi
   const total = papers.length;
   const [index, setIndex] = useState(initialIndex);
   const [bookmarks, setBookmarks] = useState<Record<string, boolean>>(() => Object.fromEntries(papers.map((p) => [p.id, p.bookmarked])));
+  /** 이 화면에서 누른 추천·비추천 (다른 논문에 갔다 와도 남게) */
+  const [feedback, setFeedback] = useState<Record<string, FeedbackState | null>>({});
   const [copied, setCopied] = useState(false);
   const [rawOpen, setRawOpen] = useState(false);
   const paper = papers[index];
@@ -175,6 +179,18 @@ export function PaperViewer({ issue, initialIndex }: { issue: ReaderIssue; initi
 
         {/* 해설 (자동으로 찾은 논문) — 카드의 "해설 보기"가 여기로 온다 */}
         {paper.card.detail && <PaperDetail key={`detail-${paper.id}`} card={paper.card} id="detail" closeHref="#card" className="mt-4" />}
+
+        {/* 추천 / 비추천 — 다음 논문을 고를 때 참고한다. 표가 아직 없으면(feedback 칸 없음) 숨긴다 */}
+        {paper.feedback !== undefined && (
+          <FeedbackBox
+            key={`fb-${paper.id}`}
+            paperId={paper.id}
+            mode="app"
+            initial={paper.id in feedback ? feedback[paper.id] : paper.feedback}
+            onChange={(s) => setFeedback((f) => ({ ...f, [paper.id]: s }))}
+            className="mt-4"
+          />
+        )}
 
         {/* 이전 / 다음 논문 */}
         {total > 1 && (

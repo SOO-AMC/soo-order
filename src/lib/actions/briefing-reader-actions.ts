@@ -1,6 +1,9 @@
 "use server";
 
+import { createAdminClient } from "@/lib/supabase/admin";
 import { requireUser } from "@/lib/supabase/server";
+import type { FeedbackState } from "@/lib/briefing/feedback";
+import { readOwnFeedback } from "@/lib/briefing/feedback-store";
 import { kstDate } from "@/lib/briefing/kst";
 import { CATEGORY_KEYS, type PaperCardContent } from "@/lib/briefing/schema";
 import type { BriefingIssue } from "@/lib/briefing/types";
@@ -30,6 +33,8 @@ export interface ReaderPaper {
   raw_summary_text: string;
   read: boolean;
   bookmarked: boolean;
+  /** 내가 누른 추천·비추천 (안 눌렀으면 null). 칸이 없으면 = 아직 준비 전(SQL 실행 전) → 화면은 버튼을 숨긴다 */
+  feedback?: FeedbackState | null;
 }
 
 export interface ReaderIssue {
@@ -58,9 +63,11 @@ const visibleFilter = () => `status.eq.published,and(status.eq.scheduled,schedul
 async function attachUserState(supabase: Sb, userId: string, rows: PaperRow[], dateOf: Map<string, string>): Promise<ReaderPaper[]> {
   const ids = rows.map((r) => r.id);
   if (ids.length === 0) return [];
-  const [reads, marks] = await Promise.all([
+  const [reads, marks, votes] = await Promise.all([
     supabase.from("briefing_read_states").select("paper_id").eq("user_id", userId).in("paper_id", ids),
     supabase.from("briefing_bookmarks").select("paper_id").eq("user_id", userId).in("paper_id", ids),
+    // 추천·비추천 표는 서버만 읽는다(정책 없음) — 로그인한 본인 것만 골라 읽는다. 못 읽으면 null(버튼 숨김)
+    readOwnFeedback(createAdminClient(), userId, ids).catch(() => null),
   ]);
   const readSet = new Set((reads.data ?? []).map((r) => r.paper_id as string));
   const markSet = new Set((marks.data ?? []).map((r) => r.paper_id as string));
@@ -77,6 +84,7 @@ async function attachUserState(supabase: Sb, userId: string, rows: PaperRow[], d
       raw_summary_text: r.raw_summary_text,
       read: readSet.has(r.id),
       bookmarked: markSet.has(r.id),
+      ...(votes ? { feedback: votes.get(r.id) ?? null } : {}),
     }));
 }
 

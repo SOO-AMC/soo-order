@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowDown, ArrowUp, CalendarClock, ClipboardCheck, CalendarOff, CheckCircle2, ChevronDown, ChevronRight, CircleAlert, GripVertical, Inbox, Loader2, Newspaper, Plus, Send, Settings, Sparkles, Trash2, Undo2, Upload, X } from "lucide-react";
+import { ArrowDown, ArrowUp, CalendarClock, ClipboardCheck, CalendarOff, CheckCircle2, ChevronDown, ChevronRight, CircleAlert, GripVertical, Inbox, Loader2, Newspaper, Plus, Send, Settings, Sparkles, ThumbsUp, Trash2, Undo2, Upload, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -601,6 +601,11 @@ function Shell({ children }: { children: React.ReactNode }) {
             <Button asChild className="h-9 rounded-lg px-3 text-[13px]">
               <Link href="/briefing/admin/review">
                 <ClipboardCheck className="size-4" /> 검수·일정
+              </Link>
+            </Button>
+            <Button asChild variant="outline" className="h-9 rounded-lg px-3 text-[13px]">
+              <Link href="/briefing/admin/feedback">
+                <ThumbsUp className="size-4" /> <span className="hidden sm:inline">반응</span>
               </Link>
             </Button>
             <Button asChild variant="outline" className="h-9 rounded-lg px-3 text-[13px]">
