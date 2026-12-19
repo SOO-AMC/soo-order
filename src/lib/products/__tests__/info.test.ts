@@ -247,11 +247,51 @@ describe("분류로 둘러보기", () => {
   });
 });
 
+describe("길이 제한에서 잘린 복합제 성분", () => {
+  const same = (x: string, y: string) => sameIngredient(ingredientKeys(x), ingredientKeys(y));
+  const kingA = "베르베린염화물(berberine chloride) + 설파메톡사졸나트륨(sulfamethoxazole sodium) + 설파디메톡신나트륨(sulfadimethoxine sodium) + 니코틴산아미드(nicotina";
+  const kingB = "베르베린염화물수화물(berberine chloride hydrate) + 설파메톡사졸나트륨(sulfamethoxazole sodium) + 설파디메톡신나트륨(sulfadimethoxine sodium) + 니코틴산아";
+  it("잘린 위치가 달라도 같은 성분으로 본다 (킹벨린주사 두 줄)", () => {
+    expect(kingA.length).toBe(120);
+    expect(same(kingA, kingB)).toBe(true);
+    expect(pickAlternativesNames([kingA, kingB])).toEqual(["싼 것"]);
+  });
+  it("성분 순서가 달라 서로 다른 성분에서 잘린 것도 알아본다 (게루삼정)", () => {
+    const a = "건조수산화알루미늄겔(dried aluminum hydroxide gel) + 탄산마그네슘(magnesium carbonate) + 탄산수소나트륨(sodium bicarbonate) + 침강탄산칼슘(precipitat";
+    const b = "건조수산화알루미늄겔(dried aluminum hydroxide gel) + 침강탄산칼슘(precipitated calcium carbonate) + 탄산마그네슘(magnesium carbonate) + 탄산수소나트";
+    expect(same(a, b)).toBe(true);
+  });
+  it("잘린 것과 온전한 것 — 온전한 쪽에 성분이 모두 있어야 한다", () => {
+    const whole = "베르베린염화물(berberine chloride) + 설파메톡사졸나트륨(sulfamethoxazole sodium) + 설파디메톡신나트륨(sulfadimethoxine sodium) + 니코틴산아미드(nicotinamide)";
+    expect(same(kingB, whole)).toBe(true);
+    expect(same(kingB, "설파메톡사졸(sulfamethoxazole) + 트리메토프림(trimethoprim)")).toBe(false);
+    expect(same(kingB, "베르베린염화물(berberine chloride)")).toBe(false);
+  });
+  it("앞 성분이 같아도 잘린 조각이 다르면 다른 성분이다", () => {
+    const other = kingB.replace("니코틴산아", "리도카인염");
+    expect(other.length).toBe(120);
+    expect(same(kingB, other)).toBe(false);
+  });
+  it("잘리지 않은 성분은 예전과 같다", () => {
+    expect(ingredientKeys("세포베신 나트륨(cefovecin sodium)").cut).toBeUndefined();
+    expect(same("아목시실린(amoxicillin) + 클라불란산(clavulanic acid)", "아목시실린(amoxicillin)")).toBe(false);
+  });
+});
+
+function pickAlternativesNames(ingredients: string[]): string[] {
+  const items: BrowseItem[] = ingredients.map((ingredient, i) => ({ key: String(i), kind: "standard", id: String(i), name: i === 1 ? "싼 것" : "비싼 것", category: "항생제", form: "주사제", ingredient, summary: "", verified: false, review: false, low: { vendor: "가", won: i === 1 ? 100 : 200 }, vendorCount: 1 }));
+  return pickAlternatives(items, 8).map((x) => x.name);
+}
+
 describe("약 / 소모품 / 품목 아님", () => {
   it("분류·제형으로 큰 구분을 정한다", () => {
     expect(productKind({ category: "항생제", form: "주사제" })).toBe("drug");
     expect(productKind({ category: "소모품", form: "소모품·기구" })).toBe("supply");
     expect(productKind({ category: "진단·검사", form: "기타" })).toBe("supply");
+    // 진단에 쓰는 주사제는 약 쪽에 (시낙텐주)
+    expect(productKind({ category: "진단·검사", form: "주사제" })).toBe("drug");
+    expect(productKind({ category: "진단·검사", form: "소모품·기구" })).toBe("supply");
+    expect(productKind({ category: "진단·검사", form: "알 수 없음" })).toBe("supply");
     expect(productKind({ category: "기타", form: "소모품·기구" })).toBe("supply");
     expect(productKind({ category: NOT_PRODUCT, form: "기타" })).toBe("none");
     expect(productKind({ category: "알 수 없음", form: "알 수 없음" })).toBe("unknown");

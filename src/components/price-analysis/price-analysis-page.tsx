@@ -524,16 +524,16 @@ export function PriceAnalysisPage() {
 
                 {/* 새로 / 안 산 품목 */}
                 {(result.newItems.length > 0 || result.droppedItems.length > 0) && (
-                  <div className="grid gap-3 md:grid-cols-2">
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                     {result.newItems.length > 0 && (
-                      <section className="rounded-xl bg-card p-4 ring-1 ring-border">
+                      <section className="min-w-0 rounded-xl bg-card p-4 ring-1 ring-border">
                         <h3 className="mb-2 text-[13px] font-semibold text-subtle-foreground">
                           B에만 있는 품목 <span className="tabular-nums text-muted-foreground">{result.newItems.length}</span>
                         </h3>
                         <ul className="max-h-64 space-y-1.5 overflow-y-auto text-[13px]">
                           {result.newItems.map((it, i) => (
                             <li key={i} className="flex justify-between gap-3">
-                              <span className="truncate">{it.name}</span>
+                              <span className="min-w-0 truncate">{it.name}</span>
                               <span className="shrink-0 tabular-nums text-muted-foreground">
                                 {won(it.bPrice)} · {it.bQty}개
                               </span>
@@ -543,14 +543,14 @@ export function PriceAnalysisPage() {
                       </section>
                     )}
                     {result.droppedItems.length > 0 && (
-                      <section className="rounded-xl bg-card p-4 ring-1 ring-border">
+                      <section className="min-w-0 rounded-xl bg-card p-4 ring-1 ring-border">
                         <h3 className="mb-2 text-[13px] font-semibold text-subtle-foreground">
                           A에만 있는 품목 <span className="tabular-nums text-muted-foreground">{result.droppedItems.length}</span>
                         </h3>
                         <ul className="max-h-64 space-y-1.5 overflow-y-auto text-[13px]">
                           {result.droppedItems.map((it, i) => (
                             <li key={i} className="flex justify-between gap-3">
-                              <span className="truncate">{it.name}</span>
+                              <span className="min-w-0 truncate">{it.name}</span>
                               <span className="shrink-0 tabular-nums text-muted-foreground">
                                 {won(it.aPrice)} · {it.aQty}개
                               </span>

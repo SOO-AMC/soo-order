@@ -215,6 +215,8 @@ export function ItemNameAutocomplete({
                 pickedRef.current = s.name;
                 onChange(s.name);
                 setOpen(false);
+                // 표준 품목을 골랐으면 아래 "표준 품목 · …" 줄을 바로 보여 준다 (다시 찾아올 때까지 1초쯤 비어 있었다)
+                if (s.isUnified) setLinked({ forName: s.name.trim(), name: s.name, id: s.id });
               }}
             >
               {s.isUnified && (

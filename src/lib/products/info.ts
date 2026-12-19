@@ -85,12 +85,17 @@ export const KIND_LABEL: Record<ProductKind, string> = { drug: "약", supply: "�
 export function productKind(info: Pick<InfoFields, "category" | "form"> | null | undefined): ProductKind {
   if (!info) return "unknown";
   if (info.category === NOT_PRODUCT) return "none";
-  if (SUPPLY_CATEGORIES.includes(info.category) || info.form === SUPPLY_FORM) return "supply";
+  if (info.form === SUPPLY_FORM) return "supply";
+  // 진단·검사에 쓰는 주사제·정제(예: 자극 시험용 주사)는 약이다 — 제형이 약 제형이면 약으로 본다
+  const doseForm = !!info.form && info.form !== UNKNOWN && info.form !== "기타";
+  if (info.category === "진단·검사" && doseForm) return "drug";
+  if (SUPPLY_CATEGORIES.includes(info.category)) return "supply";
   if ((!info.category || info.category === UNKNOWN) && (!info.form || info.form === UNKNOWN)) return "unknown";
   return "drug";
 }
 
-export const INFO_LIMITS = { ingredient: 120, summary: 160, urls: 3 } as const;
+/** 성분은 DB 가 받는 200자까지 (예전에는 120자에서 잘라 복합제의 뒤쪽 성분이 잘렸다 — CUT_LENGTHS 참고) */
+export const INFO_LIMITS = { ingredient: 200, summary: 160, urls: 3 } as const;
 
 export type InfoSource = "ai" | "web" | "manual";
 export type InfoStatus = "draft" | "confirmed";
@@ -336,7 +341,16 @@ export interface IngredientKeys {
   en: string;
   /** 한글 성분 열쇠 */
   ko: string;
+  /**
+   * 성분 글자가 길이 제한에서 잘린 복합제일 때만 있다: 온전한 성분들(list)과 잘린 마지막 조각(tail).
+   * 이때 en·ko 는 온전한 성분만 잇고 끝에 "+…" 를 붙인다 (정렬용 — 비교는 sameIngredient 가 list·tail 로 한다).
+   */
+  cut?: { list: string[]; tail: string };
 }
+
+/** 저장할 때 성분을 자르던 길이 (예전 120자, 지금 200자). 글자 수가 딱 이 길이면 잘린 것으로 본다 */
+const CUT_LENGTHS = [120, INFO_LIMITS.ingredient];
+const CUT_MARK = "+…";
 
 function latinKey(part: string): string {
   // 괄호 안의 영문 이름을 쓴다. 없으면 한글이 없는 글 전체
@@ -362,10 +376,28 @@ function koreanKey(part: string): string {
 
 /** 성분 글자 → 비교용 열쇠. "세포베신 나트륨(cefovecin sodium)" → en "cefovecin", ko "세포베신" */
 export function ingredientKeys(ingredient: string): IngredientKeys {
-  const parts = (ingredient ?? "")
+  const text = ingredient ?? "";
+  const parts = text
     .split(/\s*\+\s*/)
     .map((p) => p.trim())
     .filter(Boolean);
+  // 잘린 복합제: 마지막 조각은 믿을 수 없으니 온전한 성분과 따로 둔다
+  const last = parts[parts.length - 1] ?? "";
+  const wasCut = parts.length >= 2 && (CUT_LENGTHS.includes(text.length) || (last.match(/\(/g)?.length ?? 0) > (last.match(/\)/g)?.length ?? 0));
+  if (wasCut) {
+    const whole = parts.slice(0, -1);
+    const list = [...new Set(whole.map(koreanKey))];
+    // 잘린 조각은 괄호 앞의 한글 이름만 쓴다 ("니코틴산아미드(nicotina" → "니코틴산아미드")
+    const tail = last.split("(")[0].replace(/[^가-힣0-9A-Za-z]/g, "").toLowerCase();
+    if (list.every(Boolean) && /[가-힣]/.test(tail)) {
+      const enWhole = whole.map(latinKey);
+      return {
+        en: enWhole.every(Boolean) ? [...new Set(enWhole)].sort().join("+") + CUT_MARK : "",
+        ko: [...list].sort().join("+") + CUT_MARK,
+        cut: { list, tail },
+      };
+    }
+  }
   const en = parts.map(latinKey);
   const ko = parts.map(koreanKey);
   return {
@@ -374,8 +406,25 @@ export function ingredientKeys(ingredient: string): IngredientKeys {
   };
 }
 
+/** 앞부분이 같은가 (잘린 글자 비교용. 너무 짧은 글자는 우연히 겹치므로 3자부터) */
+const startsAlike = (x: string, y: string) => x.length >= 3 && y.length >= 3 && (x.startsWith(y) || y.startsWith(x));
+
+/**
+ * 잘린 복합제끼리, 또는 잘린 것과 온전한 것의 비교. 한쪽의 온전한 성분이 모두 다른 쪽에 있고(다른 쪽의 잘린 조각과 앞부분이 같아도 된다),
+ * 잘린 조각도 다른 쪽의 성분이나 잘린 조각과 앞부분이 같아야 한다. 성분 순서가 달라 서로 다른 곳에서 잘린 것도 알아본다.
+ */
+function sameCut(a: IngredientKeys, b: IngredientKeys): boolean {
+  const side = (k: IngredientKeys) => k.cut ?? { list: k.ko ? k.ko.split("+") : [], tail: "" };
+  const [x, y] = [side(a), side(b)];
+  if (x.list.length === 0 || y.list.length === 0) return false;
+  const covered = (comp: string, o: { list: string[]; tail: string }) => o.list.includes(comp) || (!!o.tail && startsAlike(comp, o.tail));
+  const tailOk = (t: string, o: { list: string[]; tail: string }) => !t || (!!o.tail && startsAlike(t, o.tail)) || o.list.some((c) => startsAlike(c, t));
+  return x.list.every((c) => covered(c, y)) && y.list.every((c) => covered(c, x)) && tailOk(x.tail, y) && tailOk(y.tail, x);
+}
+
 /** 두 품목의 성분이 같은가 — 영문 열쇠가 같거나 한글 열쇠가 같으면 같다. 복합제는 성분 구성이 모두 같아야 한다 */
 export function sameIngredient(a: IngredientKeys, b: IngredientKeys): boolean {
+  if (a.cut || b.cut) return sameCut(a, b);
   return (!!a.en && a.en === b.en) || (!!a.ko && a.ko === b.ko);
 }
 
