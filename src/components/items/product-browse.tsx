@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { ListSkeleton, StaleNotice } from "@/components/workspace/feedback";
 import { Button } from "@/components/ui/button";
@@ -92,10 +93,17 @@ function Chips({ label, options, picked, onPick }: { label: string; options: { v
   );
 }
 
-export function ProductBrowse({ initial, load = fetchProductBrowse }: { initial: BrowsePick; load?: () => Promise<BrowseData> }) {
+export function ProductBrowse({ load = fetchProductBrowse }: { load?: () => Promise<BrowseData> }) {
   const { userId } = useAuth();
   const { data, stale } = useCachedLoad<BrowseData>(screenKey("product-browse", userId), load);
-  const [pick, setPick] = useState<BrowsePick>(() => ({ category: isCategory(initial.category) ? initial.category : null, form: isForm(initial.form) ? initial.form : null }));
+  // 고른 것은 지금 주소에서 읽는다. 서버 페이지가 넘겨준 값으로 시작하면 안 된다 — 단추를 누를 때 주소만 바꾸므로(replaceState)
+  // 뒤로 왔을 때 서버가 기억한 것은 고르기 전의 화면이다.
+  const params = useSearchParams();
+  const [pick, setPick] = useState<BrowsePick>(() => {
+    const category = params.get("cat");
+    const form = params.get("form");
+    return { category: isCategory(category) ? category : null, form: isForm(form) ? form : null };
+  });
   const [shown, setShown] = useState(PAGE);
 
   const items = useMemo(() => data?.items ?? [], [data]);

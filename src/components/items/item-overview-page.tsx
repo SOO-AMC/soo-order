@@ -21,7 +21,6 @@ import { shareInflight } from "@/lib/utils/inflight";
 import type { OrderStatus } from "@/lib/types/order";
 import type { ItemOverview, ItemPricePoint } from "@/lib/types/item-overview";
 import { ProductBrowse, SameIngredientSection } from "@/components/items/product-browse";
-import type { BrowsePick } from "@/lib/products/info";
 
 const won = (n: number | null) => (n == null ? "—" : `${Math.round(n).toLocaleString()}원`);
 const num = (n: number) => n.toLocaleString();
@@ -87,7 +86,7 @@ function TrendLine({ points }: { points: ItemPricePoint[] }) {
  * 약품 한눈에 보기 (관리자).
  * 한 품목의 지금 가격 · 단가 추이 · 주문 이력(그때 단가)을 한 화면에 모은다.
  */
-export function ItemOverviewPage({ productId, name, browse }: { productId: string | null; name: string | null; browse?: BrowsePick }) {
+export function ItemOverviewPage({ productId, name }: { productId: string | null; name: string | null }) {
   const router = useRouter();
   const { userId } = useAuth();
   // 조금 전에 본 것이 있으면 먼저 보여 주고, 뒤에서 새로 읽어 바꾼다.
@@ -225,7 +224,7 @@ export function ItemOverviewPage({ productId, name, browse }: { productId: strin
               <PackageSearch className="size-4 shrink-0" />
               이름으로 찾거나 아래에서 분류·제형을 골라 보세요. 품목을 열면 가격 변화와 주문 이력이 나와요.
             </p>
-            <ProductBrowse initial={browse ?? { category: null, form: null }} />
+            <ProductBrowse />
             {changes == null ? (
               <ListSkeleton rows={4} />
             ) : (
