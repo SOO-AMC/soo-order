@@ -72,6 +72,32 @@ export function SameIngredientSection({ info, items }: { info: ProductInfo | nul
   );
 }
 
+/**
+ * 대신 쓸 만한 후보 (품절일 때 찾아보는 용도): 같은 분류·제형인데 성분이 다른 품목을 성분마다 하나씩.
+ * 바꿔 써도 된다는 뜻이 아니다 — 판단은 수의사가 한다.
+ */
+export function AlternativesSection({ info, items, total }: { info: ProductInfo | null; items: BrowseItem[]; total: number }) {
+  if (!info || items.length === 0) return null;
+  return (
+    <section data-alternatives className="overflow-hidden rounded-xl bg-card ring-1 ring-border">
+      <div className="border-b border-border bg-muted px-4 py-2.5">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+          <h3 className="text-[13px] font-semibold text-subtle-foreground">
+            같은 분류·제형의 다른 성분 · {info.category} {info.form}
+          </h3>
+          <Link href={`/items?cat=${encodeURIComponent(info.category)}&form=${encodeURIComponent(info.form)}`} className="text-xs font-semibold text-primary hover:underline">
+            {total.toLocaleString("ko-KR")}개 모두 보기
+          </Link>
+        </div>
+        <p className="mt-0.5 text-xs text-muted-foreground">품절일 때 찾아볼 후보예요. 성분이 달라서 대신 쓸 수 있는지는 수의사가 판단해 주세요. 성분마다 가장 싼 것 하나씩만 보여요.</p>
+      </div>
+      {items.map((item, i) => (
+        <ProductRow key={item.key} item={item} first={i === 0} hide={{ category: true, form: true }} />
+      ))}
+    </section>
+  );
+}
+
 function Chips({ label, options, picked, onPick }: { label: string; options: { value: string; count: number }[]; picked: string | null; onPick: (value: string | null) => void }) {
   return (
     <div className="flex items-start gap-2">

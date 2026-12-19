@@ -202,6 +202,8 @@ export async function runAssistantTool(name: string, input: unknown, supabase: S
           description_verified_by_staff: x.verified,
         })),
         same_ingredient_note: o.sameIngredient.length > 0 ? "성분이 같은 다른 품목이다. 용량·포장이 다를 수 있어 가격만으로 어느 쪽이 싸다고 말하지 않는다." : undefined,
+        other_ingredient_alternatives: o.alternatives.map((x) => ({ name: x.name, ingredient: x.ingredient, lowest_price_won: x.low?.won ?? null, lowest_price_vendor: x.low?.vendor ?? "" })),
+        alternatives_note: o.alternatives.length > 0 ? "같은 분류·제형이지만 성분이 다른 품목이다. 대신 쓸 수 있는지는 수의사가 판단한다 — 바꿔 써도 된다고 말하지 않는다." : undefined,
       },
       source: { label: `약품 한눈에 보기 · ${o.title}`, href: o.product ? `/items?product=${o.product.id}` : `/items?name=${encodeURIComponent(q)}` },
     };
@@ -244,6 +246,7 @@ export async function runAssistantTool(name: string, input: unknown, supabase: S
             : described < catalog.entries.length
               ? `품목 ${catalog.entries.length}개 중 ${catalog.entries.length - described}개는 아직 설명이 없어 이름으로만 찾아진다(빠진 품목이 있을 수 있다). `
               : "") +
+          "마일리지·할인·배송비처럼 물건이 아닌 줄은 뺐다. " +
           "description_verified_by_staff 가 false 인 설명은 AI 가 쓴 것으로 사람이 아직 확인하지 않았다. 가격은 가격표의 지금 값(할인후)이고 null 이면 가격이 등록돼 있지 않다. in_price_compare_table 이 false 면 명세서로 새로 들어와 가격 비교표에 아직 연결하지 않은 품목이다." +
           (found.length > shown.length ? ` ${found.length}개 중 ${shown.length}개만 보여 준다. 조건을 좁히면 나머지를 볼 수 있다.` : ""),
       },

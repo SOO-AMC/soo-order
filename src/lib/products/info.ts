@@ -60,11 +60,35 @@ export const CATEGORIES = [
   "수술 기구·임플란트",
   "사료·보조제",
   "기타",
+  "품목 아님",
   "알 수 없음",
 ] as const;
 export type ProductCategory = (typeof CATEGORIES)[number];
 
 export const UNKNOWN = "알 수 없음";
+/** 물건이 아닌 줄 (마일리지·할인·배송비·적립금). 명세서에서 품목처럼 들어온 것 — 목록·둘러보기·물어보기에서 뺀다 */
+export const NOT_PRODUCT = "품목 아님";
+
+/** 이름만 보고 물건이 아닌 줄 같은지 (권하는 용도 — 표시는 사람이 누른다). "사이토포인트" 같은 약 이름은 걸리지 않는다 */
+export function looksLikeNonProduct(name: string): boolean {
+  return /마일리지|적립금|배송비|택배비|운임|할인|에누리|포인트\s*결제|수수료/.test(name ?? "");
+}
+
+/** 약이 아닌 물건의 분류 */
+const SUPPLY_CATEGORIES: readonly string[] = ["소모품", "수술 기구·임플란트", "진단·검사"];
+const SUPPLY_FORM = "소모품·기구";
+
+/** 품목의 큰 구분 — 약 / 소모품·기구 / 품목 아님 / 모름(설명이 없거나 무엇인지 모름) */
+export type ProductKind = "drug" | "supply" | "none" | "unknown";
+export const KIND_LABEL: Record<ProductKind, string> = { drug: "약", supply: "소모품·기구", none: "품목 아님", unknown: "구분 모름" };
+
+export function productKind(info: Pick<InfoFields, "category" | "form"> | null | undefined): ProductKind {
+  if (!info) return "unknown";
+  if (info.category === NOT_PRODUCT) return "none";
+  if (SUPPLY_CATEGORIES.includes(info.category) || info.form === SUPPLY_FORM) return "supply";
+  if ((!info.category || info.category === UNKNOWN) && (!info.form || info.form === UNKNOWN)) return "unknown";
+  return "drug";
+}
 
 export const INFO_LIMITS = { ingredient: 120, summary: 160, urls: 3 } as const;
 
@@ -210,7 +234,8 @@ export function parseAiDrafts(json: unknown, count: number): Map<number, AiDraft
     if (typeof i !== "number" || !Number.isInteger(i) || i < 0 || i >= count || out.has(i)) continue;
     const fields = cleanInfoFields(r);
     const sure = r.sure === true && !isBlankInfo(fields);
-    const supply = fields.category === "소모품" || fields.category === "수술 기구·임플란트" || fields.form === "소모품·기구";
+    // 소모품·기구와 물건이 아닌 줄(마일리지·할인)은 웹에서 찾지 않는다
+    const supply = fields.category === "소모품" || fields.category === "수술 기구·임플란트" || fields.form === "소모품·기구" || fields.category === NOT_PRODUCT;
     out.set(i, { ...fields, sure, search: !sure && !supply && r.search === true });
   }
   return out;
@@ -242,8 +267,11 @@ export function searchCatalog(entries: CatalogEntry[], q: CatalogQuery): Catalog
   const forms = (q.forms ?? []).filter(isForm);
   const cats = (q.categories ?? []).filter(isCategory);
   if (words.length === 0 && forms.length === 0 && cats.length === 0) return [];
+  // 물건이 아닌 줄(마일리지·할인)은 그 분류를 콕 집어 찾을 때만 나온다
+  const wantNonProduct = (cats as string[]).includes(NOT_PRODUCT);
   return entries
     .filter((e) => {
+      if (!wantNonProduct && e.info?.category === NOT_PRODUCT) return false;
       if (forms.length > 0 && !(e.info && (forms as string[]).includes(e.info.form))) return false;
       if (cats.length > 0 && !(e.info && (cats as string[]).includes(e.info.category))) return false;
       if (words.length > 0) {
@@ -447,4 +475,29 @@ export function browseFacets(items: BrowseItem[], pick: BrowsePick): { categorie
       .map((value) => ({ value, count: items.filter((i) => i[field] === value && (!otherPick || i[other] === otherPick)).length }))
       .filter((x) => x.count > 0 || pick[field] === x.value);
   return { categories: count(CATEGORIES, "category", "form", pick.form), forms: count(FORMS, "form", "category", pick.category) };
+}
+
+// ── 대체품 후보 (같은 분류·제형의 다른 성분) ───────────
+
+/** 대체품을 보여 줄 만한 품목인가 — 약이고, 분류와 제형을 둘 다 아는 것 ("기타"끼리는 서로 대신할 수 있는 사이가 아니다) */
+export function canHaveAlternatives(info: Pick<InfoFields, "category" | "form">): boolean {
+  return productKind(info) === "drug" && ![UNKNOWN, "기타", ""].includes(info.category) && ![UNKNOWN, "기타", ""].includes(info.form);
+}
+
+/**
+ * 같은 분류·제형 품목 가운데 보여 줄 것을 고른다: 성분마다 하나씩(가장 싼 것, 가격 없는 것은 뒤), 싼 순으로 max 개.
+ * 같은 성분 제품이 목록을 다 차지하지 않게 — 그건 "같은 성분 다른 제품"에 따로 나온다. 성분을 모르는 품목은 넣지 않는다.
+ */
+export function pickAlternatives(items: BrowseItem[], max: number): BrowseItem[] {
+  const price = (i: BrowseItem) => i.low?.won ?? Infinity;
+  const best = new Map<string, BrowseItem>();
+  for (const item of items) {
+    const k = ingredientKeys(item.ingredient);
+    const key = k.en || k.ko;
+    if (!key) continue;
+    const hit = [...best.entries()].find(([, other]) => sameIngredient(k, ingredientKeys(other.ingredient)));
+    if (!hit) best.set(key, item);
+    else if (price(item) < price(hit[1])) best.set(hit[0], item);
+  }
+  return [...best.values()].sort((a, b) => price(a) - price(b) || a.name.localeCompare(b.name, "ko")).slice(0, max);
 }

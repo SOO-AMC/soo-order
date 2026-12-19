@@ -4,7 +4,7 @@ import { requireAdmin } from "@/lib/supabase/server";
 import { fetchInvoiceLines } from "@/lib/invoices/lines";
 import { averageIntervalDays, flagOutliers, priceNear } from "@/lib/utils/price-outlier";
 import type { ItemOverview, ItemOrderRow, ItemPricePoint } from "@/lib/types/item-overview";
-import { findSameIngredient, readInfoByVendorName, readInfoForProduct } from "@/lib/products/info-store";
+import { findRelated, readInfoByVendorName, readInfoForProduct } from "@/lib/products/info-store";
 
 /**
  * 약품 한눈에 보기 (관리자 전용).
@@ -49,7 +49,7 @@ export async function fetchItemOverview(opts: { productId?: string | null; name?
     if (!error && data) product = data as { id: string; name: string; notes: string };
   }
   const title = product?.name ?? name ?? "";
-  if (!title) return { ready: true, title: "", product: null, info: null, sameIngredient: [], currentPrices: [], trend: [], orders: [], names: [], cheaper: null, stats: null };
+  if (!title) return { ready: true, title: "", product: null, info: null, sameIngredient: [], alternatives: [], alternativesTotal: 0, currentPrices: [], trend: [], orders: [], names: [], cheaper: null, stats: null };
 
   // 2) 지금 업체별 가격 · 명세서 단가 추이 · 주문 이력
   const [pricesRes, lines, historyRes, described] = await Promise.all([
@@ -58,10 +58,10 @@ export async function fetchItemOverview(opts: { productId?: string | null; name?
       : Promise.resolve({ data: [], error: null }),
     product ? fetchInvoiceLines(supabase, { unifiedProductId: product.id }) : fetchInvoiceLines(supabase, { itemName: name }),
     supabase.rpc("item_order_history", { p_product_id: product?.id ?? null, p_name: product ? null : name, p_limit: 500 }),
-    // 설명(없으면 null)과 같은 성분의 다른 품목. 표준 품목이 아니면 업체 가격표 품목의 설명을 이름으로 찾는다
+    // 설명(없으면 null)과 같은 성분·대체품 후보. 표준 품목이 아니면 업체 가격표 품목의 설명을 이름으로 찾는다
     (product ? readInfoForProduct(supabase, product.id) : name ? readInfoByVendorName(supabase, name) : Promise.resolve(null)).then(async (info) => ({
       info,
-      same: info ? await findSameIngredient(supabase, info, product?.name ?? name ?? undefined) : [],
+      related: info ? await findRelated(supabase, info, product?.name ?? name ?? undefined) : null,
     })),
   ]);
   const info = described.info;
@@ -130,7 +130,9 @@ export async function fetchItemOverview(opts: { productId?: string | null; name?
     title,
     product,
     info,
-    sameIngredient: described.same,
+    sameIngredient: described.related?.same ?? [],
+    alternatives: described.related?.alternatives ?? [],
+    alternativesTotal: described.related?.alternativesTotal ?? 0,
     currentPrices,
     trend,
     orders,

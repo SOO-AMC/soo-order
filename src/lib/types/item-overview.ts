@@ -38,6 +38,10 @@ export interface ItemOverview {
   info: ProductInfo | null;
   /** 같은 성분의 다른 품목 (제형이 같은 것 먼저, 싼 순). 설명이 없으면 빈 목록 */
   sameIngredient: BrowseItem[];
+  /** 대체품 후보: 같은 분류·제형의 다른 성분 (성분마다 하나씩, 싼 순으로 몇 개) */
+  alternatives: BrowseItem[];
+  /** 같은 분류·제형 품목 전체 수 (둘러보기에서 보이는 수) */
+  alternativesTotal: number;
   /** 지금 가격 비교표의 업체별 단가 (싼 순) */
   currentPrices: { vendor: string; price: number; main: boolean }[];
   trend: ItemPricePoint[];

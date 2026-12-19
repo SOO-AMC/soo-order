@@ -15,6 +15,7 @@ import {
 import { ExcelUploadDialog } from "./excel-upload-dialog";
 import { SavedViews } from "@/components/workspace/saved-views";
 import { FilterBar, SearchField, FilterChip, ClearFilters, Segmented } from "@/components/workspace/filter-bar";
+import { KindFilter, kindOf, type KindMap, type KindPick } from "@/components/price-compare/kind-filter";
 import { BottomSheet } from "@/components/workspace/bottom-sheet";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { TableCell, TableRow } from "@/components/ui/table";
@@ -35,6 +36,8 @@ interface ComparisonTableProps {
   onDataChange: () => void;
   /** 업체×품목별 가장 최근 명세서 단가 ("업체id|표준품목id"). 저장된 가격이 실제로 산 값과 다른지 표시한다 */
   invoicePrices?: Record<string, { price: number; date: string }>;
+  /** 품목마다 약품 설명의 분류·제형 — 약/소모품 나눠 보기 */
+  kinds?: KindMap;
 }
 
 interface ComparisonRow {
@@ -59,6 +62,7 @@ export function ComparisonTable({
   unifiedProducts,
   onDataChange,
   invoicePrices,
+  kinds,
 }: ComparisonTableProps) {
   const { isAdmin } = useAuth();
   const [searchQuery, setSearchQuery] = useState(() =>
@@ -66,6 +70,8 @@ export function ComparisonTable({
   );
   /** 보기: 전체 / 약품 / 약국 / 가격 없음 */
   const [categoryFilter, setCategoryFilter] = useState<"all" | "약품" | "약국" | "empty">("all");
+  /** 종류: 전체 / 약 / 소모품·기구 … (약품 설명 기준) */
+  const [kindFilter, setKindFilter] = useState<KindPick>("all");
   /** 최저가 업체 필터 (저장값=할인후 기준) */
   const [minVendorFilter, setMinVendorFilter] = useState<string | null>(null);
   const [createError, setCreateError] = useState("");
@@ -154,6 +160,9 @@ export function ComparisonTable({
     } else if (categoryFilter !== "all") {
       result = result.filter((r) => r.unified.notes === categoryFilter);
     }
+    if (kindFilter !== "all") {
+      result = result.filter((r) => kindOf(kinds, `u:${r.unified.id}`) === kindFilter);
+    }
     if (minVendorFilter) {
       result = result.filter((r) => minVendorsOf(r).includes(minVendorFilter));
     }
@@ -167,7 +176,8 @@ export function ComparisonTable({
       );
     }
     return result;
-  }, [rows, searchQuery, categoryFilter, minVendorFilter, minVendorsOf]);
+  }, [rows, searchQuery, categoryFilter, kindFilter, kinds, minVendorFilter, minVendorsOf]);
+  const kindKeys = useMemo(() => rows.map((r) => `u:${r.unified.id}`), [rows]);
 
   const openEdit = useCallback((row: ComparisonRow) => {
     const prices: Record<string, string> = {};
@@ -823,6 +833,8 @@ export function ComparisonTable({
           )}
         </div>
       </div>
+
+      <KindFilter kinds={kinds} keys={kindKeys} value={kindFilter} onChange={setKindFilter} />
 
       {showSettings && isAdmin && (
         <section className="space-y-3 rounded-xl bg-card p-4 ring-1 ring-border">

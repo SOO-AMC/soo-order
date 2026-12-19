@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { browseFacets, filterBrowse, ingredientKeys, mergeSameName, sameIngredient, type BrowseItem } from "../info";
+import { browseFacets, canHaveAlternatives, filterBrowse, ingredientKeys, looksLikeNonProduct, mergeSameName, NOT_PRODUCT, pickAlternatives, productKind, sameIngredient, searchCatalog as findInCatalog, type BrowseItem, type CatalogEntry as Entry } from "../info";
+import { buildCategorySpend, NO_CATEGORY } from "../spend";
 import { UNKNOWN, cleanInfoFields, cleanUrls, countCatalog, needsReview, parseAiDrafts, parseTargetKey, searchCatalog, targetKey, type CatalogEntry, type ProductInfo } from "../info";
 import { draftInfos, searchInfo, type InfoMessagesClient } from "../info-ai";
 
@@ -243,5 +244,89 @@ describe("분류로 둘러보기", () => {
     const f = browseFacets(items, { category: "안과", form: "주사제" });
     expect(f.categories.find((c) => c.value === "안과")).toEqual({ value: "안과", count: 0 });
     expect(f.forms.find((c) => c.value === "주사제")).toEqual({ value: "주사제", count: 0 });
+  });
+});
+
+describe("약 / 소모품 / 품목 아님", () => {
+  it("분류·제형으로 큰 구분을 정한다", () => {
+    expect(productKind({ category: "항생제", form: "주사제" })).toBe("drug");
+    expect(productKind({ category: "소모품", form: "소모품·기구" })).toBe("supply");
+    expect(productKind({ category: "진단·검사", form: "기타" })).toBe("supply");
+    expect(productKind({ category: "기타", form: "소모품·기구" })).toBe("supply");
+    expect(productKind({ category: NOT_PRODUCT, form: "기타" })).toBe("none");
+    expect(productKind({ category: "알 수 없음", form: "알 수 없음" })).toBe("unknown");
+    expect(productKind(null)).toBe("unknown");
+    // 분류는 몰라도 제형을 알면 약이다
+    expect(productKind({ category: "알 수 없음", form: "정제" })).toBe("drug");
+  });
+  it("이름으로 물건이 아닌 줄을 가려낸다 — 약 이름에 든 글자는 걸리지 않는다", () => {
+    for (const n of ["마일리지", "특별할인 특별할인", "배송비", "택배비(CJ대한통운)", "적립금(온힐몰)", "쇼핑몰 포인트 결제", "벳플러스 할인", "* 제품에누리 (터비덤 포밍샴푸 300g)"]) expect(looksLikeNonProduct(n), n).toBe(true);
+    for (const n of ["사이토포인트 20mg", "메로페넴주500mg 10V", "운동화"]) expect(looksLikeNonProduct(n), n).toBe(false);
+  });
+  it("물건이 아닌 줄은 찾기에서 빠진다 — 그 분류를 콕 집을 때만 나온다", () => {
+    const e = (name: string, category: string): Entry => ({ key: name, kind: "vendor", id: name, name, vendor: null, prices: [], info: { id: name, ingredient: "", category, form: "기타", summary: "", confidence: "high", source: "manual", sourceUrls: [], searchState: "none", status: "confirmed", updatedAt: "" } });
+    const entries = [e("마일리지", NOT_PRODUCT), e("마일리지 카드 케이스", "소모품")];
+    expect(findInCatalog(entries, { keywords: ["마일리지"] }).map((x) => x.name)).toEqual(["마일리지 카드 케이스"]);
+    expect(findInCatalog(entries, { categories: [NOT_PRODUCT] }).map((x) => x.name)).toEqual(["마일리지"]);
+  });
+});
+
+describe("대체품 후보", () => {
+  const alt = (name: string, ingredient: string, won: number | null): BrowseItem => ({ key: name, kind: "standard", id: name, name, category: "항생제", form: "주사제", ingredient, summary: "", verified: false, review: false, low: won == null ? null : { vendor: "가", won }, vendorCount: won == null ? 0 : 1 });
+  it("약이고 분류·제형을 둘 다 알 때만 보여 준다", () => {
+    expect(canHaveAlternatives({ category: "항생제", form: "주사제" })).toBe(true);
+    expect(canHaveAlternatives({ category: "소모품", form: "소모품·기구" })).toBe(false);
+    expect(canHaveAlternatives({ category: "기타", form: "정제" })).toBe(false);
+    expect(canHaveAlternatives({ category: "항생제", form: "알 수 없음" })).toBe(false);
+    expect(canHaveAlternatives({ category: NOT_PRODUCT, form: "기타" })).toBe(false);
+  });
+  it("성분마다 가장 싼 것 하나씩, 싼 순으로 (가격 없는 것은 뒤, 성분 모르는 것은 뺀다)", () => {
+    const picked = pickAlternatives(
+      [alt("세파졸린주 A", "세파졸린(cefazolin)", 3000), alt("세파졸린주 B", "세파졸린나트륨(cefazolin sodium)", 2000), alt("아미카신주", "아미카신(amikacin)", 1500), alt("겐타마이신", "겐타마이신(gentamicin)", null), alt("이름 모를 주사", "", 100)],
+      8,
+    );
+    expect(picked.map((p) => p.name)).toEqual(["아미카신주", "세파졸린주 B", "겐타마이신"]);
+    expect(pickAlternatives([alt("가", "아미카신(amikacin)", 1), alt("나", "세파졸린(cefazolin)", 2), alt("다", "겐타마이신(gentamicin)", 3)], 2).map((p) => p.name)).toEqual(["가", "나"]);
+  });
+});
+
+describe("분류별 지출", () => {
+  const infos = [
+    { unifiedProductId: "u1", name: "메로페넴주500mg 10V", category: "항생제", verified: true },
+    { unifiedProductId: null, name: "Neptra 10p", category: "귀·피부", verified: false },
+    { unifiedProductId: null, name: "마일리지", category: NOT_PRODUCT, verified: true },
+  ];
+  const line = (itemName: string, amount: number, period: "a" | "b", unifiedProductId: string | null = null) => ({ itemName, amount, unifiedProductId, inA: period === "a", inB: period === "b" });
+  it("표준 품목 id → 같은 이름 → 비슷한 이름 순으로 분류를 붙이고, 못 찾으면 분류 없음", () => {
+    const r = buildCategorySpend(
+      [
+        line("명세서에 적힌 다른 이름", 1000, "a", "u1"),
+        line("메로페넴주 500mg  10v", 2000, "b"),
+        line("Neptra 10p( E257884A/2027.07.02)", 500, "b"),
+        line("처음 보는 물건", 300, "b"),
+        line("마일리지", -100, "b"),
+        line("신규가입 적립금", -50, "b"),
+        line("기간 밖", 9999, "a", "u1"),
+      ].map((l, i) => (i === 6 ? { ...l, inA: false } : l)),
+      infos,
+    );
+    const by = Object.fromEntries(r.rows.map((x) => [x.category, [x.a, x.b]]));
+    expect(by).toEqual({ 항생제: [1000, 2000], "귀·피부": [0, 500], [NO_CATEGORY]: [0, 300], [NOT_PRODUCT]: [0, -150] });
+    expect([r.totalA, r.totalB]).toEqual([1000, 2650]);
+    expect(r.fuzzyB).toBe(500);
+    expect(r.hasUnverified).toBe(true);
+    // 분류 없음·품목 아님은 맨 뒤
+    expect(r.rows.map((x) => x.category).slice(-2)).toEqual([NO_CATEGORY, NOT_PRODUCT]);
+  });
+  it("마일리지·할인 줄은 설명에 '기타'로 적혀 있어도 품목 아님으로 모으고, 설명 있는 품목의 반품(음수)은 그 분류에서 뺀다", () => {
+    const r = buildCategorySpend([line("배송비", 3000, "b"), line("특별할인", -500, "b"), line("메로페넴주500mg 10V", -200, "b", "u1"), line("메로페넴주500mg 10V", 1000, "b", "u1")], [...infos, { unifiedProductId: null, name: "배송비", category: "기타", verified: false }]);
+    expect(Object.fromEntries(r.rows.map((x) => [x.category, x.b]))).toEqual({ 항생제: 800, [NOT_PRODUCT]: 2500 });
+  });
+  it("기간 B에 많이 산 품목을 금액 큰 순으로", () => {
+    const r = buildCategorySpend([line("메로페넴주500mg 10V", 100, "b", "u1"), line("메로페넴주500mg 10V", 150, "b", "u1"), line("다른 이름", 900, "b", "u1")], infos);
+    expect(r.rows[0].top).toEqual([{ name: "다른 이름", amount: 900 }, { name: "메로페넴주500mg 10V", amount: 250 }]);
+  });
+  it("설명이 모두 확인된 것이면 확인 전 표시가 없다", () => {
+    expect(buildCategorySpend([line("x", 100, "b", "u1")], infos).hasUnverified).toBe(false);
   });
 });

@@ -13,6 +13,7 @@ import { UnderlineTabs } from "@/components/list-parts";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { SavedViews } from "@/components/workspace/saved-views";
 import { FilterBar, SearchField, Segmented } from "@/components/workspace/filter-bar";
+import { CategorySpendSection } from "@/components/price-analysis/category-spend";
 import { ListSkeleton, EmptyState, StaleNotice } from "@/components/workspace/feedback";
 import { useAuth } from "@/hooks/use-auth";
 import { SCREEN_CACHE_MS } from "@/hooks/use-cached-load";
@@ -386,6 +387,8 @@ export function PriceAnalysisPage() {
                     }
                   />
                 </div>
+
+                <CategorySpendSection spend={result.spend} />
 
                 {result.rows.length === 0 ? (
                   <div className="rounded-xl bg-card ring-1 ring-border">

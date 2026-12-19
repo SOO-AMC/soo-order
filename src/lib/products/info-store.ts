@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { fetchAllPages } from "@/lib/supabase/paginate";
 import { DRAFT_BATCH, draftInfos, searchInfo, type AiUsage } from "./info-ai";
-import { cleanUrls, ingredientKeys, mergeSameName, needsReview, sameIngredient, targetKey, UNKNOWN, type BrowseItem, type CatalogEntry, type CatalogPrice, type InfoFields, type ProductInfo, type ProductTarget } from "./info";
+import { canHaveAlternatives, cleanUrls, ingredientKeys, mergeSameName, needsReview, pickAlternatives, sameIngredient, targetKey, UNKNOWN, type BrowseItem, type CatalogEntry, type CatalogPrice, type InfoFields, type ProductInfo, type ProductTarget } from "./info";
 
 /**
  * 약품 설명 읽고 쓰기 ("use server" 밖 — 서버에서만 부른다). **부르는 쪽이 관리자임을 먼저 확인한다.**
@@ -144,20 +144,42 @@ export async function readInfoByVendorName(sb: Sb, name: string): Promise<Produc
 
 /** 같은 성분으로 보여 주는 품목 수 상한 */
 const SAME_MAX = 40;
+/** 대체품 후보로 읽어 오는 품목 수 상한 · 화면에 보여 주는 수 */
+const ALT_POOL = 60;
+const ALT_SHOW = 8;
+
+export interface RelatedProducts {
+  /** 같은 성분의 다른 품목 (제형이 같은 것 먼저, 그 안에서 싼 순) */
+  same: BrowseItem[];
+  /** 같은 분류·제형의 다른 성분 — 성분마다 하나씩, 싼 순으로 몇 개만 */
+  alternatives: BrowseItem[];
+  /** 같은 분류·제형 품목 전체 수 (같은 성분·자신 포함 — 둘러보기에서 보이는 수) */
+  alternativesTotal: number;
+}
+
+const NO_RELATED: RelatedProducts = { same: [], alternatives: [], alternativesTotal: 0 };
 
 /**
- * 같은 성분의 다른 품목 (제형이 같은 것 먼저, 그 안에서 싼 순).
+ * 한 품목과 이어지는 다른 품목: 같은 성분 · 대체품 후보(같은 분류·제형의 다른 성분).
  * 성분 글자는 품목마다 조금씩 다르게 적혀 있어 열쇠(ingredientKeys)로 비교한다.
  * 이름이 같은 줄은 하나로 합치고(mergeSameName), 지금 보는 품목과 이름이 같은 줄(selfName)은 뺀다.
  * 참고용이라 읽다가 실패하면 빈 목록을 돌려준다(화면의 다른 부분은 그대로 보인다).
  */
-export async function findSameIngredient(sb: Sb, info: ProductInfo, selfName?: string): Promise<BrowseItem[]> {
+export async function findRelated(sb: Sb, info: ProductInfo, selfName?: string): Promise<RelatedProducts> {
   const keys = ingredientKeys(info.ingredient);
-  if (!keys.en && !keys.ko) return [];
+  const hasKey = !!(keys.en || keys.ko);
+  const wantAlt = canHaveAlternatives(info);
+  if (!hasKey && !wantAlt) return NO_RELATED;
   try {
-    const rows = await fetchAllPages<InfoRow>((from, to) => sb.from(TABLE).select(COLS).neq("ingredient", "").order("id").range(from, to), { label: "약품 설명" });
-    const hits = rows.filter((r) => r.id !== info.id && sameIngredient(keys, ingredientKeys(r.ingredient))).slice(0, SAME_MAX);
-    if (hits.length === 0) return [];
+    const rows = await fetchAllPages<InfoRow>((from, to) => sb.from(TABLE).select(COLS).order("id").range(from, to), { label: "약품 설명" });
+    const others = rows.filter((r) => r.id !== info.id);
+    const sameRows = hasKey ? others.filter((r) => r.ingredient && sameIngredient(keys, ingredientKeys(r.ingredient))).slice(0, SAME_MAX) : [];
+    const sameIds = new Set(sameRows.map((r) => r.id));
+    const group = wantAlt ? rows.filter((r) => r.category === info.category && r.form === info.form) : [];
+    const altRows = group.filter((r) => r.id !== info.id && !sameIds.has(r.id) && r.ingredient).slice(0, ALT_POOL);
+    const hits = [...sameRows, ...altRows];
+    if (hits.length === 0) return { ...NO_RELATED, alternativesTotal: group.length };
+
     const uIds = hits.flatMap((r) => (r.unified_product_id ? [r.unified_product_id] : []));
     const vIds = hits.flatMap((r) => (r.vendor_product_id ? [r.vendor_product_id] : []));
     type PriceRow = { id: string; product_name: string; unit_price: number | string | null; unified_product_id: string | null; vendors: { name: string } | null };
@@ -167,7 +189,7 @@ export async function findSameIngredient(sb: Sb, info: ProductInfo, selfName?: s
       uIds.length ? sb.from("vendor_products").select("id, product_name, unit_price, unified_product_id, vendors(name)").in("unified_product_id", uIds) : none,
       vIds.length ? sb.from("vendor_products").select("id, product_name, unit_price, unified_product_id, vendors(name)").in("id", vIds) : none,
     ]);
-    if (uRes.error || upRes.error || vRes.error) return [];
+    if (uRes.error || upRes.error || vRes.error) return NO_RELATED;
     const priceOf = (p: PriceRow): CatalogPrice | null => {
       const won = p.unit_price == null ? 0 : Number(p.unit_price);
       return Number.isFinite(won) && won > 0 ? { vendor: p.vendors?.name ?? "", won } : null;
@@ -183,28 +205,32 @@ export async function findSameIngredient(sb: Sb, info: ProductInfo, selfName?: s
     }
     const vendorRow = new Map(((vRes.data ?? []) as unknown as PriceRow[]).map((p) => [p.id, p]));
 
-    const items: BrowseItem[] = [];
-    for (const r of hits) {
-      const i = toInfo(r);
-      const base = { category: i.category || UNKNOWN, form: i.form || UNKNOWN, ingredient: i.ingredient, summary: i.summary, verified: i.status === "confirmed", review: needsReview(i) };
-      if (r.unified_product_id) {
-        const name = unifiedName.get(r.unified_product_id);
-        if (!name) continue;
-        const prices = (unifiedPrices.get(r.unified_product_id) ?? []).sort((a, b) => a.won - b.won);
-        items.push({ ...base, key: targetKey("standard", r.unified_product_id), kind: "standard", id: r.unified_product_id, name, low: prices[0] ?? null, vendorCount: new Set(prices.map((p) => p.vendor)).size });
-      } else if (r.vendor_product_id) {
-        const p = vendorRow.get(r.vendor_product_id);
-        // 그 사이 표준 품목에 연결된 업체 품목은 표준 품목 쪽에서 나온다
-        if (!p || p.unified_product_id) continue;
-        const price = priceOf(p);
-        items.push({ ...base, key: targetKey("vendor", p.id), kind: "vendor", id: p.id, name: p.product_name, low: price, vendorCount: price ? 1 : 0 });
+    const toItems = (list: InfoRow[]): BrowseItem[] => {
+      const items: BrowseItem[] = [];
+      for (const r of list) {
+        const i = toInfo(r);
+        const base = { category: i.category || UNKNOWN, form: i.form || UNKNOWN, ingredient: i.ingredient, summary: i.summary, verified: i.status === "confirmed", review: needsReview(i) };
+        if (r.unified_product_id) {
+          const name = unifiedName.get(r.unified_product_id);
+          if (!name) continue;
+          const prices = (unifiedPrices.get(r.unified_product_id) ?? []).sort((a, b) => a.won - b.won);
+          items.push({ ...base, key: targetKey("standard", r.unified_product_id), kind: "standard", id: r.unified_product_id, name, low: prices[0] ?? null, vendorCount: new Set(prices.map((p) => p.vendor)).size });
+        } else if (r.vendor_product_id) {
+          const p = vendorRow.get(r.vendor_product_id);
+          // 그 사이 표준 품목에 연결된 업체 품목은 표준 품목 쪽에서 나온다
+          if (!p || p.unified_product_id) continue;
+          const price = priceOf(p);
+          items.push({ ...base, key: targetKey("vendor", p.id), kind: "vendor", id: p.id, name: p.product_name, low: price, vendorCount: price ? 1 : 0 });
+        }
       }
-    }
+      return mergeSameName(items, selfName);
+    };
     const rank = (x: BrowseItem) => (x.form === info.form ? 0 : 1);
-    return mergeSameName(items, selfName).sort((a, b) => rank(a) - rank(b) || (a.low?.won ?? Infinity) - (b.low?.won ?? Infinity) || a.name.localeCompare(b.name, "ko"));
+    const same = toItems(sameRows).sort((a, b) => rank(a) - rank(b) || (a.low?.won ?? Infinity) - (b.low?.won ?? Infinity) || a.name.localeCompare(b.name, "ko"));
+    return { same, alternatives: pickAlternatives(toItems(altRows), ALT_SHOW), alternativesTotal: group.length };
   } catch (e) {
-    console.error("[product-info] 같은 성분 찾기 실패:", e instanceof Error ? e.message : e);
-    return [];
+    console.error("[product-info] 이어지는 품목 찾기 실패:", e instanceof Error ? e.message : e);
+    return NO_RELATED;
   }
 }
 

@@ -10,7 +10,17 @@ interface Suggestion {
   name: string;
   isUnified: boolean;
   notes?: string;
+  /** 표준 품목 id (분류·제형 표시를 찾는 데 쓴다) */
+  id?: string;
 }
+
+/**
+ * 표준 품목 id → "항생제 · 안연고" (없으면 null). 이 기기에서 한 번 읽은 것은 다시 묻지 않는다.
+ * DB 함수 product_kinds 가 분류·제형만 돌려준다 (관리자가 확인했거나 AI 가 확신한 설명만, 가격·성분 없음).
+ */
+const kindCache = new Map<string, string | null>();
+/** 함수가 아직 없으면(SQL 실행 전) 다시 부르지 않는다 */
+let kindsUnavailable = false;
 
 interface ItemNameAutocompleteProps {
   value: string;
@@ -24,7 +34,9 @@ export function ItemNameAutocomplete({
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [open, setOpen] = useState(false);
   /** 지금 적힌 이름에 연결된 표준 품목 (없으면 null) */
-  const [linked, setLinked] = useState<{ forName: string; name: string } | null>(null);
+  const [linked, setLinked] = useState<{ forName: string; name: string; id?: string } | null>(null);
+  /** 분류·제형을 새로 읽어 왔을 때 다시 그리게 하는 값 */
+  const [, setKindTick] = useState(0);
   const timerRef = useRef<ReturnType<typeof setTimeout>>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -53,10 +65,10 @@ export function ItemNameAutocomplete({
       // 띄어쓰기를 무시하므로 "메로페넴 주" 로 "메로페넴주500mg 10V" 를 찾는다.
       const searchStandard = async () => {
         const viaRpc = await supabase.rpc("search_standard_products", { p_q: q, p_limit: 25 });
-        if (!viaRpc.error) return (viaRpc.data ?? []) as { name: string; notes: string | null }[];
+        if (!viaRpc.error) return (viaRpc.data ?? []) as { id?: string; name: string; notes: string | null }[];
         // 함수가 아직 없으면(마이그레이션 전) 예전처럼 표를 직접 읽는다 — 관리자만 결과가 나온다
         const direct = await supabase.from("unified_products").select("name, notes").ilike("name", `%${q}%`).order("name").limit(25);
-        return (direct.data ?? []) as { name: string; notes: string | null }[];
+        return (direct.data ?? []) as { id?: string; name: string; notes: string | null }[];
       };
       const [unifiedRows, linkedRes, ordersRes] = await Promise.all([
         searchStandard(),
@@ -80,13 +92,27 @@ export function ItemNameAutocomplete({
       const unifiedMap = new Map<string, Suggestion>();
       for (const d of unifiedRows) {
         if (!unifiedMap.has(d.name)) {
-          unifiedMap.set(d.name, { name: d.name, isUnified: true, notes: (d.notes as string) || undefined });
+          unifiedMap.set(d.name, { name: d.name, isUnified: true, notes: (d.notes as string) || undefined, id: d.id });
         }
       }
       // DB 함수가 이미 알맞은 순서(앞부분 일치 → 짧은 이름)로 준다
       const unified = [...unifiedMap.values()];
-      const linkedProduct = (linkedRes.error ? null : linkedRes.data) as { name: string } | null;
-      setLinked(linkedProduct?.name ? { forName: q, name: linkedProduct.name } : null);
+      const linkedProduct = (linkedRes.error ? null : linkedRes.data) as { id?: string; name: string } | null;
+      setLinked(linkedProduct?.name ? { forName: q, name: linkedProduct.name, id: linkedProduct.id } : null);
+
+      // 분류·제형 표시 ("항생제 · 안연고") — 목록을 먼저 보여 주고 뒤에서 읽는다. 못 읽어도 목록은 그대로다.
+      const ids = [...new Set([...unified.map((u) => u.id), linkedProduct?.id].filter((id): id is string => !!id && !kindCache.has(id)))];
+      if (ids.length > 0 && !kindsUnavailable) {
+        void supabase.rpc("product_kinds", { p_ids: ids }).then(({ data, error }) => {
+          if (error) {
+            kindsUnavailable = true;
+            return;
+          }
+          for (const id of ids) kindCache.set(id, null);
+          for (const r of (data ?? []) as { id: string; category: string; form: string }[]) kindCache.set(r.id, `${r.category} · ${r.form}`);
+          setKindTick((n) => n + 1);
+        });
+      }
 
       const seen = new Set(unified.map((u) => u.name));
       const orderNames: Suggestion[] = [];
@@ -146,7 +172,10 @@ export function ItemNameAutocomplete({
           return (
             <p className="mt-1.5 flex items-center gap-1.5 text-[13px] text-status-done">
               <CircleCheck className="size-4 shrink-0" />
-              <span className="min-w-0 truncate">표준 품목 · {linked.name}</span>
+              <span className="min-w-0 truncate">
+                표준 품목 · {linked.name}
+                {linked.id && kindCache.get(linked.id) && <span className="text-muted-foreground"> · {kindCache.get(linked.id)}</span>}
+              </span>
             </p>
           );
         }
@@ -192,6 +221,7 @@ export function ItemNameAutocomplete({
                 <span className="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 text-xs font-semibold text-primary">표준</span>
               )}
               <span className="min-w-0 flex-1 truncate">{s.name}</span>
+              {s.id && kindCache.get(s.id) && <span className="shrink-0 text-xs text-status-doing">{kindCache.get(s.id)}</span>}
               {s.isUnified && s.notes && (
                 <span className="shrink-0 text-xs text-muted-foreground">{s.notes}</span>
               )}

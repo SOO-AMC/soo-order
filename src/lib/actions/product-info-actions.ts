@@ -3,7 +3,7 @@
 import { requireAdmin } from "@/lib/supabase/server";
 import { chunk } from "@/lib/supabase/paginate";
 import { logActivity } from "@/lib/utils/activity-log";
-import { cleanInfoFields, countCatalog, mergeSameName, parseTargetKey, toBrowseItem, type BrowseItem, type CatalogCounts, type CatalogEntry, type InfoFields, type ProductInfo } from "@/lib/products/info";
+import { cleanInfoFields, countCatalog, mergeSameName, NOT_PRODUCT, parseTargetKey, toBrowseItem, type BrowseItem, type CatalogCounts, type CatalogEntry, type InfoFields, type ProductInfo } from "@/lib/products/info";
 import { infoAiReady } from "@/lib/products/info-ai";
 import { fillMissing, loadCatalog, saveManualInfo, searchPending, type FillResult, type SaveResult, type SearchResult } from "@/lib/products/info-store";
 
@@ -42,7 +42,9 @@ export async function fetchProductBrowse(): Promise<ProductBrowse> {
   const { supabase } = await requireAdmin();
   const catalog = await loadCatalog(supabase);
   const described = catalog.entries.filter((e): e is CatalogEntry & { info: ProductInfo } => e.info !== null);
-  return { ready: catalog.ready, items: mergeSameName(described.map(toBrowseItem)), missing: catalog.entries.length - described.length };
+  // 물건이 아닌 줄(마일리지·할인)은 둘러보기에 내놓지 않는다
+  const products = described.filter((e) => e.info.category !== NOT_PRODUCT);
+  return { ready: catalog.ready, items: mergeSameName(products.map(toBrowseItem)), missing: catalog.entries.length - described.length };
 }
 
 /** 설명이 없는 품목 한 묶음(20개)을 AI 로 채운다. 화면이 남은 것이 없을 때까지 되풀이해 부른다 */

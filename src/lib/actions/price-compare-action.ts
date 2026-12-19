@@ -21,14 +21,16 @@ async function fetchAll<T>(
 }
 
 /** 가격표 전체 — 일반 직원에게는 가격을 보여주지 않으므로 관리자만 */
-export async function fetchPriceCompareData() {
+export async function fetchPriceCompareData(opts?: { kinds?: boolean }) {
   const { supabase } = await requireAdmin();
 
-  const [vendors, vendorProductData, unifiedProducts, itemAliases] = await Promise.all([
+  const [vendors, vendorProductData, unifiedProducts, itemAliases, productKinds] = await Promise.all([
     fetchAll<Vendor>(supabase, "vendors", "name", "업체 목록"),
     fetchAll<VendorProduct>(supabase, "vendor_products", "product_name", "업체 가격표"),
     fetchAll<UnifiedProduct>(supabase, "unified_products", "sort_order", "표준 품목"),
     fetchAll<ItemNameAlias>(supabase, "item_name_aliases", "item_name", "품목 매칭"),
+    // 약/소모품 나눠 보기는 가격 비교 화면만 쓴다 — 주문 화면·명세서 스캔이 부를 때는 읽지 않는다
+    opts?.kinds === true ? readProductKinds(supabase) : Promise.resolve({} as Record<string, { category: string; form: string }>),
   ]);
 
   const countByVendor = new Map<string, number>();
@@ -52,5 +54,27 @@ export async function fetchPriceCompareData() {
     vendorProducts: vendorProductData,
     unifiedProducts,
     itemAliases,
+    productKinds,
   };
+}
+
+/**
+ * 품목마다 약품 설명의 분류·제형 ("u:표준 품목 id" / "v:업체 품목 id") — 가격 비교표·정리함의 약/소모품 나눠 보기용.
+ * 약품 설명 표가 없거나 읽지 못하면 빈 값 (나눠 보기 단추만 안 나온다).
+ */
+async function readProductKinds(supabase: Awaited<ReturnType<typeof requireUser>>["supabase"]): Promise<Record<string, { category: string; form: string }>> {
+  try {
+    const rows = await fetchAllPages<{ category: string; form: string; unified_product_id: string | null; vendor_product_id: string | null }>(
+      (from, to) => supabase.from("product_info").select("category, form, unified_product_id, vendor_product_id").order("id").range(from, to),
+      { label: "약품 설명" },
+    );
+    const out: Record<string, { category: string; form: string }> = {};
+    for (const r of rows) {
+      const key = r.unified_product_id ? `u:${r.unified_product_id}` : r.vendor_product_id ? `v:${r.vendor_product_id}` : null;
+      if (key) out[key] = { category: r.category, form: r.form };
+    }
+    return out;
+  } catch {
+    return {};
+  }
 }

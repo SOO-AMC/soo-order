@@ -2,7 +2,7 @@
 
 import { useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { Check, Globe, Pencil, Search, Sparkles, Square } from "lucide-react";
+import { Ban, Check, Globe, Pencil, Search, Sparkles, Square } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { PageHeader } from "@/components/page-header";
 import { BackButton } from "@/components/back-button";
@@ -12,7 +12,7 @@ import { EmptyState, ListSkeleton, StaleNotice } from "@/components/workspace/fe
 import { useAuth } from "@/hooks/use-auth";
 import { useCachedLoad } from "@/hooks/use-cached-load";
 import { confirmProductInfos, fetchProductInfoBoard, fillProductInfo, logProductInfoRun, saveProductInfo, searchProductInfo, type ProductInfoBoard as BoardData } from "@/lib/actions/product-info-actions";
-import { CATEGORIES, FORMS, INFO_LIMITS, UNKNOWN, countCatalog, lowestPrice, needsReview, searchCatalog, type CatalogEntry, type InfoFields, type ProductInfo } from "@/lib/products/info";
+import { CATEGORIES, FORMS, INFO_LIMITS, NOT_PRODUCT, UNKNOWN, countCatalog, looksLikeNonProduct, lowestPrice, needsReview, searchCatalog, type CatalogEntry, type InfoFields, type ProductInfo } from "@/lib/products/info";
 import { screenKey } from "@/lib/utils/screen-cache";
 
 /**
@@ -20,14 +20,21 @@ import { screenKey } from "@/lib/utils/screen-cache";
  * AI 가 초안을 채우고(모르는 것만 웹 검색), 사람이 훑어보고 확인한다. 한 번 채운 설명은 저장돼 다시 찾지 않는다.
  */
 
-type Filter = "review" | "draft" | "confirmed" | "empty" | "all";
-const FILTERS: { key: Filter; label: string }[] = [
+type Filter = "review" | "draft" | "confirmed" | "empty" | "all" | "suggest" | "none";
+/** optional: 해당하는 줄이 있을 때만 단추가 나온다 */
+const FILTERS: { key: Filter; label: string; optional?: boolean }[] = [
   { key: "review", label: "확인 필요" },
   { key: "draft", label: "확인 전" },
   { key: "confirmed", label: "확인함" },
   { key: "empty", label: "설명 없음" },
   { key: "all", label: "전체" },
+  { key: "suggest", label: "품목이 아닌 것 같음", optional: true },
+  { key: "none", label: "품목 아님", optional: true },
 ];
+/** 물건이 아닌 줄로 표시할 때 넣는 값 */
+const NOT_PRODUCT_FIELDS: InfoFields = { ingredient: "", category: NOT_PRODUCT, form: "기타", summary: "물건이 아닌 줄 (할인·운임·적립 등)" };
+/** 이름으로 보아 물건이 아닌 것 같은데 아직 그렇게 표시하지 않은 줄 */
+const isSuggested = (e: CatalogEntry) => looksLikeNonProduct(e.name) && e.info?.category !== NOT_PRODUCT;
 const PAGE = 60;
 const SOURCE_LABEL: Record<ProductInfo["source"], string> = { ai: "AI 초안", web: "웹 검색", manual: "직접 입력" };
 const won = (n: number) => `${n.toLocaleString("ko-KR")}원`;
@@ -41,6 +48,8 @@ const host = (u: string) => {
 
 function matches(e: CatalogEntry, f: Filter): boolean {
   if (f === "all") return true;
+  if (f === "suggest") return isSuggested(e);
+  if (f === "none") return e.info?.category === NOT_PRODUCT;
   if (f === "empty") return !e.info;
   if (!e.info) return false;
   if (f === "confirmed") return e.info.status === "confirmed";
@@ -69,10 +78,12 @@ export function ProductInfoBoard({ initialQuery, api = serverApi }: { initialQue
   const [notice, setNotice] = useState("");
   const [run, setRun] = useState<{ kind: "fill" | "search"; done: number; left: number } | null>(null);
   const [confirmAll, setConfirmAll] = useState(false);
+  const [markAll, setMarkAll] = useState(false);
   const stop = useRef(false);
 
   const entries = useMemo(() => (data ? data.entries.map((e) => (patches.has(e.key) ? { ...e, info: patches.get(e.key)! } : e)) : []), [data, patches]);
   const counts = useMemo(() => countCatalog(entries), [entries]);
+  const extra = useMemo(() => ({ suggest: entries.filter(isSuggested).length, none: entries.filter((e) => e.info?.category === NOT_PRODUCT).length }), [entries]);
   const active: Filter = filter ?? (counts.review > 0 ? "review" : "all");
   const list = useMemo(() => {
     const base = q.trim() ? searchCatalog(entries, { keywords: [q] }) : entries;
@@ -140,6 +151,32 @@ export function ProductInfoBoard({ initialQuery, api = serverApi }: { initialQue
       setFailed("찾지 못했어요. 잠시 뒤 다시 눌러 주세요.");
     } finally {
       setBusy(null);
+    }
+  };
+
+  /** 보이는 줄을 모두 "품목 아님"으로 표시하고 확인한다 (마일리지·배송비·할인 같은 줄) */
+  const markVisibleNot = async () => {
+    if (busy || run) return;
+    pin();
+    setBusy("all");
+    setFailed("");
+    let done = 0;
+    try {
+      for (const e of visible) {
+        const res = await api.save(e.key, NOT_PRODUCT_FIELDS, true);
+        if (!res.ok) {
+          setFailed(res.error);
+          break;
+        }
+        done += 1;
+      }
+      if (done > 0) setNotice(`${done}개를 품목 아님으로 표시했어요. 둘러보기와 물어보기에서 빠져요.`);
+      await refresh();
+    } catch {
+      setFailed("표시하지 못했어요. 잠시 뒤 다시 눌러 주세요.");
+    } finally {
+      setBusy(null);
+      setMarkAll(false);
     }
   };
 
@@ -275,7 +312,9 @@ export function ProductInfoBoard({ initialQuery, api = serverApi }: { initialQue
             <div className="flex flex-wrap items-center gap-2">
               <div className="flex gap-1.5 overflow-x-auto">
                 {FILTERS.map((f) => {
-                  const n = f.key === "all" ? counts.total : f.key === "empty" ? counts.empty : f.key === "confirmed" ? counts.confirmed : f.key === "draft" ? counts.draft : counts.review;
+                  const n =
+                    f.key === "all" ? counts.total : f.key === "empty" ? counts.empty : f.key === "confirmed" ? counts.confirmed : f.key === "draft" ? counts.draft : f.key === "suggest" ? extra.suggest : f.key === "none" ? extra.none : counts.review;
+                  if (f.optional && n === 0 && active !== f.key) return null;
                   return (
                     <button
                       key={f.key}
@@ -285,6 +324,7 @@ export function ProductInfoBoard({ initialQuery, api = serverApi }: { initialQue
                         setFilter(f.key);
                         setShown(PAGE);
                         setConfirmAll(false);
+                        setMarkAll(false);
                       }}
                       className={cn("shrink-0 rounded-full px-3 py-1 text-xs font-semibold", active === f.key ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground")}
                     >
@@ -309,7 +349,31 @@ export function ProductInfoBoard({ initialQuery, api = serverApi }: { initialQue
               </div>
             </div>
 
-            {visibleDrafts.length > 0 && !run && (
+            <p className="text-xs text-muted-foreground">줄 오른쪽의 가격은 가격표에서 가장 싼 값이에요 (할인후).</p>
+
+            {active === "suggest" && visible.length > 0 && !run && (
+              <div className="flex flex-col gap-2 rounded-xl bg-status-ask-bg px-4 py-3 text-[13px] text-status-ask sm:flex-row sm:items-center">
+                <span className="min-w-0 sm:flex-1">
+                  이름으로 보아 마일리지·배송비·할인처럼 물건이 아닌 것 같은 줄이에요. &quot;품목 아님&quot;으로 표시하면 둘러보기·물어보기에서 빠지고 분류별 지출에서는 따로 모여요. 명세서와 원장의 금액은 그대로예요.
+                </span>
+                {markAll ? (
+                  <span className="flex shrink-0 gap-2">
+                    <Button size="sm" disabled={!!busy} onClick={() => void markVisibleNot()}>
+                      {busy === "all" ? "표시하는 중…" : `${visible.length}개 모두 표시`}
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => setMarkAll(false)}>
+                      취소
+                    </Button>
+                  </span>
+                ) : (
+                  <Button size="sm" variant="outline" className="shrink-0 self-start sm:self-auto" disabled={!!busy} onClick={() => setMarkAll(true)}>
+                    <Ban className="size-3.5" /> 보이는 {visible.length}개 모두 품목 아님으로
+                  </Button>
+                )}
+              </div>
+            )}
+
+            {active !== "suggest" && visibleDrafts.length > 0 && !run && (
               <div className="flex flex-wrap items-center justify-end gap-2 text-[13px]">
                 {confirmAll ? (
                   <>
@@ -349,6 +413,7 @@ export function ProductInfoBoard({ initialQuery, api = serverApi }: { initialQue
                       onCancel={() => setEditing(null)}
                       onSave={(fields, confirm) => void save(e, fields, confirm)}
                       onSearch={() => void researchOne(e)}
+                      onMarkNot={active === "suggest" ? () => void save(e, NOT_PRODUCT_FIELDS, true) : undefined}
                     />
                   </li>
                 ))}
@@ -382,6 +447,7 @@ function Row({
   onCancel,
   onSave,
   onSearch,
+  onMarkNot,
 }: {
   entry: CatalogEntry;
   editing: InfoFields | null;
@@ -394,6 +460,8 @@ function Row({
   onCancel: () => void;
   onSave: (fields: InfoFields, confirm: boolean) => void;
   onSearch: () => void;
+  /** 있으면 "품목 아님" 단추를 보여 준다 */
+  onMarkNot?: () => void;
 }) {
   const info = e.info;
   const low = lowestPrice(e);
@@ -499,7 +567,12 @@ function Row({
           )}
           {ready && (
             <div className="flex flex-wrap gap-2">
-              {info && !confirmed && (
+              {onMarkNot && (
+                <Button size="sm" variant="outline" disabled={locked} onClick={onMarkNot}>
+                  <Ban className="size-3.5" /> 품목 아님
+                </Button>
+              )}
+              {info && !confirmed && !onMarkNot && (
                 <Button size="sm" variant="outline" disabled={locked} onClick={() => onSave(fieldsOf(info), true)}>
                   <Check className="size-3.5" /> {busy ? "처리하는 중…" : "확인"}
                 </Button>

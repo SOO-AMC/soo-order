@@ -1,3 +1,4 @@
+import type { CategorySpend } from "@/lib/products/spend";
 // 거래명세서 OCR / 거래처원장 타입
 
 /** Claude Vision OCR이 명세서에서 추출한 라인 */
@@ -143,6 +144,8 @@ export interface PriceAnalysisResult {
   suspectCount: number;
   newItems: { name: string; bPrice: number; bQty: number }[]; // B 기간에만
   droppedItems: { name: string; aPrice: number; aQty: number }[]; // A 기간에만
+  /** 분류별 지출 (약품 설명의 분류로 묶은 금액). 약품 설명 표가 없거나 읽지 못했으면 없다 */
+  spend?: CategorySpend;
 }
 
 /** 품목 단가 추이 한 점 */

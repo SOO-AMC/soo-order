@@ -5,6 +5,7 @@ import { normalizeItemName } from "@/lib/utils/normalize-item-name";
 import { fetchInvoiceLines } from "@/lib/invoices/lines";
 import { fetchAllPages } from "@/lib/supabase/paginate";
 import { isSuspectChange } from "@/lib/utils/price-outlier";
+import { buildCategorySpend, type CategorySpend, type SpendInfo } from "@/lib/products/spend";
 import type { PriceAnalysisResult, PriceAnalysisRow, ItemTrendPoint } from "@/lib/types/invoice";
 
 const EMPTY: PriceAnalysisResult = {
@@ -37,7 +38,8 @@ export async function fetchPriceAnalysis(opts: {
   const hi = [opts.aEnd, opts.bEnd].sort()[1];
 
   // 두 기간을 덮는 범위의 줄을 끝까지 읽는다 (1,000줄 제한·id 목록 길이 제한 없음)
-  const itemList = await fetchInvoiceLines(supabase, { vendorId: opts.vendorId, start: lo, end: hi });
+  // 명세서 줄과 약품 설명(분류별 지출용 — 이름·분류만)을 같이 읽는다
+  const [itemList, infos] = await Promise.all([fetchInvoiceLines(supabase, { vendorId: opts.vendorId, start: lo, end: hi }), readSpendInfos(supabase)]);
   if (itemList.length === 0) return EMPTY;
 
   const inA = (d: string | null) => d != null && d >= opts.aStart && d <= opts.aEnd;
@@ -107,7 +109,16 @@ export async function fetchPriceAnalysis(opts: {
 
   rows.sort((a, b) => (b.deltaPct ?? -Infinity) - (a.deltaPct ?? -Infinity));
 
+  // 분류별 지출: 금액은 명세서 줄의 금액 그대로 (거래처원장과 같은 숫자)
+  const spend: CategorySpend | undefined = infos
+    ? buildCategorySpend(
+        itemList.map((it) => ({ unifiedProductId: it.unifiedProductId, itemName: it.itemName, amount: it.amount, inA: inA(it.invoiceDate), inB: inB(it.invoiceDate) })),
+        infos,
+      )
+    : undefined;
+
   return {
+    spend,
     rows,
     weightedInflationPct: basketBase > 0 ? (basketNow / basketBase - 1) * 100 : null,
     simpleAvgPct: pctList.length ? pctList.reduce((s, x) => s + x, 0) / pctList.length : null,
@@ -118,6 +129,19 @@ export async function fetchPriceAnalysis(opts: {
     newItems,
     droppedItems,
   };
+}
+
+/** 약품 설명의 이름·분류 (분류별 지출용). 표가 없거나 읽지 못하면 null — 단가 분석의 나머지는 그대로 나온다 */
+async function readSpendInfos(supabase: Awaited<ReturnType<typeof requireAdmin>>["supabase"]): Promise<SpendInfo[] | null> {
+  try {
+    const rows = await fetchAllPages<{ name: string; category: string; status: string; unified_product_id: string | null }>(
+      (from, to) => supabase.from("product_info").select("name, category, status, unified_product_id").order("id").range(from, to),
+      { label: "약품 설명" },
+    );
+    return rows.map((r) => ({ unifiedProductId: r.unified_product_id, name: r.name, category: r.category, verified: r.status === "confirmed" }));
+  } catch {
+    return null;
+  }
 }
 
 /** 명세서에 등장한 품목 목록(중복 제거) — 품목 추이 검색용. 관리자 전용. */

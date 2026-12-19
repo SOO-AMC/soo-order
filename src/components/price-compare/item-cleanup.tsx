@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { FilterBar, SearchField, Segmented } from "@/components/workspace/filter-bar";
+import { KindFilter, kindOf, type KindMap, type KindPick } from "@/components/price-compare/kind-filter";
 import { ListSkeleton, EmptyState } from "@/components/workspace/feedback";
 import { cn } from "@/lib/utils";
 import { toKSTDateString } from "@/lib/utils/format";
@@ -36,6 +37,8 @@ interface ItemCleanupProps {
   unifiedProducts: UnifiedProduct[];
   /** 가격표를 다시 읽는다 (업체 품목을 연결했을 때) */
   onChange: () => void;
+  /** 품목마다 약품 설명의 분류·제형 — 약/소모품 나눠 보기 */
+  kinds?: KindMap;
 }
 
 type View = "names" | "vendorProducts" | "mixed";
@@ -54,11 +57,12 @@ const VP_STEP = 60;
  *   연결은 "품목 매칭"에 한 줄 더하는 것이고, 같은 이름의 과거·미래 주문이 모두 묶인다. 주문은 고치지 않는다.
  * - 비교표에 없는 업체 품목: 명세서로 새로 들어와 가격 비교표에 안 보이는 품목을 표준 품목에 연결한다.
  */
-export function ItemCleanup({ vendors, vendorProducts, unifiedProducts, onChange }: ItemCleanupProps) {
+export function ItemCleanup({ vendors, vendorProducts, unifiedProducts, onChange, kinds }: ItemCleanupProps) {
   const [view, setView] = useState<View>("names");
   const [data, setData] = useState<ItemCleanupData | null>(null);
   const [query, setQuery] = useState("");
   const [vpQuery, setVpQuery] = useState("");
+  const [vpKind, setVpKind] = useState<KindPick>("all");
   const [vpLimit, setVpLimit] = useState(VP_STEP);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState("");
@@ -96,9 +100,11 @@ export function ItemCleanup({ vendors, vendorProducts, unifiedProducts, onChange
   const unlinkedVps = useMemo(() => vendorProducts.filter((p) => !p.unified_product_id), [vendorProducts]);
   const shownVps = useMemo(() => {
     const q = vpQuery.trim().toLowerCase();
-    const list = q ? unlinkedVps.filter((p) => p.product_name.toLowerCase().includes(q) || (vendorName.get(p.vendor_id) ?? "").toLowerCase().includes(q)) : unlinkedVps;
+    const byKind = vpKind === "all" ? unlinkedVps : unlinkedVps.filter((p) => kindOf(kinds, `v:${p.id}`) === vpKind);
+    const list = q ? byKind.filter((p) => p.product_name.toLowerCase().includes(q) || (vendorName.get(p.vendor_id) ?? "").toLowerCase().includes(q)) : byKind;
     return [...list].sort((a, b) => a.product_name.localeCompare(b.product_name, "ko"));
-  }, [unlinkedVps, vpQuery, vendorName]);
+  }, [unlinkedVps, vpQuery, vendorName, vpKind, kinds]);
+  const vpKindKeys = useMemo(() => unlinkedVps.map((p) => `v:${p.id}`), [unlinkedVps]);
   /** 화면에 그리는 줄에만 제안을 계산한다 (용량·포장이 다른 품목은 제안하지 않는다) */
   const visibleVps = useMemo(
     () => shownVps.slice(0, vpLimit).map((vp) => ({ vp, proposal: bestMatchSameSpec(vp.product_name, unifiedProducts, (p) => p.name, 0.6, { pack: true })?.item ?? null })),
@@ -566,6 +572,7 @@ export function ItemCleanup({ vendors, vendorProducts, unifiedProducts, onChange
           <FilterBar>
             <SearchField id="vp-cleanup-q" value={vpQuery} onChange={(v) => { setVpQuery(v); setVpLimit(VP_STEP); }} placeholder="품목·업체 검색" />
           </FilterBar>
+          <KindFilter kinds={kinds} keys={vpKindKeys} value={vpKind} onChange={(v) => { setVpKind(v); setVpLimit(VP_STEP); }} />
           {visibleVps.length === 0 ? (
             <div className="rounded-xl bg-card ring-1 ring-border">
               <EmptyState icon={Check} title={vpQuery ? "조건에 맞는 품목이 없어요" : "연결할 업체 품목이 없어요"} description={vpQuery ? "검색어를 바꿔 보세요." : "모든 업체 품목이 표준 품목과 연결돼 있어요."} />

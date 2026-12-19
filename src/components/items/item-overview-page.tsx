@@ -20,7 +20,7 @@ import type { PriceAnalysisResult, PriceAnalysisRow } from "@/lib/types/invoice"
 import { shareInflight } from "@/lib/utils/inflight";
 import type { OrderStatus } from "@/lib/types/order";
 import type { ItemOverview, ItemPricePoint } from "@/lib/types/item-overview";
-import { ProductBrowse, SameIngredientSection } from "@/components/items/product-browse";
+import { AlternativesSection, ProductBrowse, SameIngredientSection } from "@/components/items/product-browse";
 
 const won = (n: number | null) => (n == null ? "—" : `${Math.round(n).toLocaleString()}원`);
 const num = (n: number) => n.toLocaleString();
@@ -364,7 +364,8 @@ export function ItemOverviewPage({ productId, name }: { productId: string | null
               </section>
             )}
 
-            <SameIngredientSection info={data.info} items={data.sameIngredient} />
+            <SameIngredientSection info={data.info} items={data.sameIngredient ?? []} />
+            <AlternativesSection info={data.info} items={data.alternatives ?? []} total={data.alternativesTotal ?? 0} />
 
             <section className="space-y-3 rounded-xl bg-card p-4 ring-1 ring-border">
               <div className="flex flex-wrap items-baseline justify-between gap-2">

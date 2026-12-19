@@ -27,6 +27,8 @@ id, name, mg, tab, quantity, notes, remarks, sort_order, created_at, updated_at
 
 ## product_info (`supabase/migrate-product-info.sql`)
 약품 설명 — 품목 한 개에 한 줄. `unified_product_id`(표준 품목) 또는 `vendor_product_id`(표준 품목에 연결 안 된 업체 가격표 품목) 중 하나(둘 다 UNIQUE, 품목이 지워지면 함께 지워짐), name(채울 때의 이름), ingredient, category, form, summary, confidence(high/low), source(ai/web/manual), source_urls(jsonb), search_state(none/needed/done/failed), status(draft/confirmed), confirmed_by, confirmed_at, updated_at. 관리자만 읽고 쓴다(`is_admin()`).
+- 분류 `품목 아님` = 물건이 아닌 줄(마일리지·할인·배송비). 분류 칸은 글자 제약이 길이뿐이라 SQL 을 다시 돌리지 않아도 된다.
+- 직원용 DB 함수 `product_kinds(uuid[])`(`supabase/migrate-product-kind.sql`): 표준 품목 id → 분류·제형 두 칸만 (관리자가 확인했거나 AI 가 확신한 것만, 한 번에 50개까지). 주문 화면 자동완성이 쓴다.
 
 ## blood_records
 id, type(received/sent), record_date, hospital_name(표준 이름), `hospital_id`(→blood_hospitals), `hospital_name_raw`(원래 적힌 이름), animal_type(dog/cat), blood_type, volume_ml, collection_date, receiver, shipper, status(pending/confirmed), settlement_type(invoice/transfer/confirm_only/**hub**=거점·정산 없음), confirmed_by, confirmed_at, created_by, created_at, updated_at, notes
