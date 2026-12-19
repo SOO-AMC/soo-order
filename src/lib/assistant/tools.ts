@@ -6,6 +6,9 @@ import { fetchPriceAnalysis } from "@/lib/actions/price-analysis-action";
 import { buildVendorIndex } from "@/lib/utils/vendor-name";
 import { daysWaiting, DELAY_FIRST_DAYS } from "@/lib/orders/arrival-delay";
 import { ORDER_STATUS_LABEL, type OrderStatus } from "@/lib/types/order";
+import { CATEGORIES, FORMS, lowestPrice, searchCatalog } from "@/lib/products/info";
+import { loadCatalog } from "@/lib/products/info-store";
+import { serverMemo } from "@/lib/utils/server-memo";
 
 /**
  * "물어보기"(관리자용 질문 답변)의 도구.
@@ -44,6 +47,19 @@ export const ASSISTANT_TOOLS: Anthropic.Tool[] = [
     description:
       "약품·품목 하나의 정보: 지금 업체별 가격, 명세서 단가 추이, 주문 횟수·간격, 최근 주문과 그때 단가, 더 싼 업체가 있는지. '메로페넴 얼마야', '마지막으로 언제 얼마에 샀어', '얼마나 자주 주문해' 같은 질문에 쓴다. 이름은 일부만 넣어도 된다.",
     input_schema: { type: "object", properties: { name: { type: "string", description: "품목 이름" } }, required: ["name"] },
+  },
+  {
+    name: "find_products",
+    description:
+      "우리 병원이 취급하는 품목을 종류로 찾기. 제형(안연고·점안액·주사제 …), 분류(항생제·소염·진통제 …), 또는 낱말(성분 이름 등)로 찾아 품목 목록과 지금 가장 싼 가격을 돌려준다. '안연고 목록과 가격', '항생제 주사 뭐 있어', '오플록사신 들어간 약' 같은 질문에 쓴다. 조건끼리는 '그리고', 한 조건 안의 값끼리는 '또는'이다. 예: 눈에 쓰는 약 전부 → forms: [점안액, 안연고]. 품목 하나의 자세한 가격·주문 이력은 item_overview.",
+    input_schema: {
+      type: "object",
+      properties: {
+        forms: { type: "array", items: { type: "string", enum: [...FORMS] }, description: "제형 (선택)" },
+        categories: { type: "array", items: { type: "string", enum: [...CATEGORIES] }, description: "분류 — 무엇에 쓰는가 (선택)" },
+        keywords: { type: "array", items: { type: "string" }, description: "낱말 (선택). 품목 이름·성분·설명에서 찾는다. 하나라도 들어 있으면 맞는 것으로 본다. 성분은 한글·영문을 같이 넣으면 좋다" },
+      },
+    },
   },
   {
     name: "price_changes",
@@ -175,8 +191,55 @@ export async function runAssistantTool(name: string, input: unknown, supabase: S
           price_basis: r.priceBasis === "invoice" ? "그 주문을 검수한 명세서 단가" : r.priceBasis === "estimate" ? "가까운 날짜 명세서로 추정" : null,
         })),
         names_written_on_orders: o.names.slice(0, 8),
+        description: o.info
+          ? { ingredient: o.info.ingredient, category: o.info.category, form: o.info.form, summary: o.info.summary, verified_by_staff: o.info.status === "confirmed" }
+          : null,
       },
       source: { label: `약품 한눈에 보기 · ${o.title}`, href: o.product ? `/items?product=${o.product.id}` : `/items?name=${encodeURIComponent(q)}` },
+    };
+  }
+
+  if (name === "find_products") {
+    const list = (v: unknown) => (Array.isArray(v) ? v.map((x) => text(x, 40)).filter(Boolean).slice(0, 12) : []);
+    const query = { forms: list(i.forms), categories: list(i.categories), keywords: list(i.keywords) };
+    if (query.forms.length + query.categories.length + query.keywords.length === 0) return { result: { error: "forms, categories, keywords 중 하나는 있어야 해요." } };
+    // 누가 불러도 같은 목록이라 1분 동안 다시 읽지 않는다 (관리자 확인은 assistant-action 이 이미 했다)
+    const catalog = await serverMemo("product-catalog", 60_000, () => loadCatalog(supabase));
+    const found = searchCatalog(catalog.entries, query);
+    const shown = found.slice(0, 50);
+    const described = catalog.entries.filter((e) => e.info).length;
+    const label = [...query.forms, ...query.categories, ...query.keywords].slice(0, 3).join("·");
+    return {
+      result: {
+        total_matching: found.length,
+        shown: shown.length,
+        products: shown.map((e) => {
+          const low = lowestPrice(e);
+          return {
+            name: e.name,
+            ingredient: e.info?.ingredient ?? "",
+            category: e.info?.category ?? "",
+            form: e.info?.form ?? "",
+            ...(shown.length <= 30 ? { summary: e.info?.summary ?? "" } : {}),
+            description_verified_by_staff: e.info ? e.info.status === "confirmed" : null,
+            lowest_price_won: low?.won ?? null,
+            lowest_price_vendor: low?.vendor ?? e.vendor ?? "",
+            vendors_with_price: e.prices.length,
+            in_price_compare_table: e.kind === "standard",
+          };
+        }),
+        products_total: catalog.entries.length,
+        products_with_description: described,
+        note:
+          (described === 0
+            ? "품목 설명(성분·분류·제형)이 아직 하나도 채워지지 않았다. 지금은 품목 이름에 낱말이 들어 있는 것만 찾을 수 있고 forms·categories 조건은 아무것도 찾지 못한다. 이 사실을 답에 알릴 것. "
+            : described < catalog.entries.length
+              ? `품목 ${catalog.entries.length}개 중 ${catalog.entries.length - described}개는 아직 설명이 없어 이름으로만 찾아진다(빠진 품목이 있을 수 있다). `
+              : "") +
+          "description_verified_by_staff 가 false 인 설명은 AI 가 쓴 것으로 사람이 아직 확인하지 않았다. 가격은 가격표의 지금 값(할인후)이고 null 이면 가격이 등록돼 있지 않다. in_price_compare_table 이 false 면 명세서로 새로 들어와 가격 비교표에 아직 연결하지 않은 품목이다." +
+          (found.length > shown.length ? ` ${found.length}개 중 ${shown.length}개만 보여 준다. 조건을 좁히면 나머지를 볼 수 있다.` : ""),
+      },
+      source: { label: `약품 설명 · ${label}`, href: `/items/info?q=${encodeURIComponent(query.keywords[0] ?? query.forms[0] ?? query.categories[0] ?? "")}` },
     };
   }
 

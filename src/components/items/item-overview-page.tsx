@@ -172,6 +172,11 @@ export function ItemOverviewPage({ productId, name }: { productId: string | null
             <BackButton fallbackHref="/more" />
           </div>
         }
+        action={
+          <Link href="/items/info" className="rounded-lg px-2.5 py-1.5 text-[13px] font-semibold text-primary hover:bg-muted">
+            약품 설명
+          </Link>
+        }
       />
       <div className="mx-auto max-w-md space-y-3 p-4 md:max-w-2xl lg:max-w-5xl lg:px-6">
         {/* 품목 찾기 */}
@@ -267,6 +272,20 @@ export function ItemOverviewPage({ productId, name }: { productId: string | null
                 {data.product?.notes && <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-semibold text-subtle-foreground">{data.product.notes}</span>}
                 {!data.product && <span className="rounded-full bg-status-ask-bg px-2 py-0.5 text-xs font-semibold text-status-ask">표준 품목과 연결 안 됨</span>}
               </div>
+              {data.info && (
+                <div className="mt-2 space-y-1">
+                  <p className="flex flex-wrap items-center gap-1.5 text-[13px]">
+                    <span className="rounded-md bg-status-doing-bg px-1.5 py-0.5 font-semibold text-status-doing">{data.info.category}</span>
+                    <span className="rounded-md bg-muted px-1.5 py-0.5 font-semibold">{data.info.form}</span>
+                    {data.info.ingredient && <span className="min-w-0 break-words">{data.info.ingredient}</span>}
+                    {data.info.status !== "confirmed" && <span className="rounded-full bg-status-ask-bg px-2 py-0.5 text-xs font-semibold text-status-ask">확인 전 설명</span>}
+                  </p>
+                  {data.info.summary && <p className="text-[13px] leading-5 text-subtle-foreground">{data.info.summary}</p>}
+                  <Link href={`/items/info?q=${encodeURIComponent(data.title)}`} className="inline-block text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground">
+                    설명 고치기
+                  </Link>
+                </div>
+              )}
               {!data.product && (
                 <p className="mt-1.5 text-[13px] text-muted-foreground">
                   이 이름과 띄어쓰기만 다른 주문만 모았어요. 가격 비교 &gt; 정리함에서 표준 품목에 연결하면 다른 이름으로 적힌 주문과 가격이 함께 보여요.

@@ -3,7 +3,11 @@
 import { requireAdmin } from "@/lib/supabase/server";
 import { buildVendorIndex, looksLikeOwnHospital, vendorKey } from "@/lib/utils/vendor-name";
 import { arrivalNotifications, partialNotifications } from "@/lib/utils/order-notify";
+import { after } from "next/server";
 import type { ConfirmInvoicePayload, ConfirmInvoiceResult } from "@/lib/types/invoice";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { infoAiReady } from "@/lib/products/info-ai";
+import { fillMissing } from "@/lib/products/info-store";
 
 /**
  * 미리보기에서 확정된 명세서를 처리한다. 관리자 전용.
@@ -12,6 +16,25 @@ import type { ConfirmInvoicePayload, ConfirmInvoiceResult } from "@/lib/types/in
  * - 단가 불일치 갱신, 신규 품목 추가
  * - invoices / invoice_items 기록(거래처원장 원천)
  */
+/**
+ * 명세서로 새 품목이 가격표에 들어왔으면, 응답을 보낸 뒤 그 품목의 설명(성분·분류·제형) 초안을 AI 로 채운다.
+ * - 검색 없이 AI 가 아는 것만 채운다(웹 검색은 약품 설명 화면에서 사람이 누른다).
+ * - 설명 없는 품목이 많이 남아 있으면(처음 한꺼번에 채우기 전) 아무것도 하지 않는다.
+ * - 실패해도 확정에는 영향이 없다. `PRODUCT_INFO_AUTO=off` 로 끈다.
+ */
+function describeNewProducts(payload: ConfirmInvoicePayload) {
+  if (!payload.rows.some((r) => r.isNewProduct) || !infoAiReady() || process.env.PRODUCT_INFO_AUTO === "off") return;
+  after(async () => {
+    try {
+      // 관리자임은 confirmInvoice 가 이미 확인했다
+      const res = await fillMissing(createAdminClient(), { onlyIfAtMost: 40 });
+      if (!res.ok) console.error("[product-info] 새 품목 설명 채우기 실패:", res.error);
+    } catch (e) {
+      console.error("[product-info] 새 품목 설명 채우기 실패:", e instanceof Error ? e.message : e);
+    }
+  });
+}
+
 export async function confirmInvoice(payload: ConfirmInvoicePayload): Promise<ConfirmInvoiceResult> {
   try {
     return await confirmInvoiceInner(payload);
@@ -117,6 +140,7 @@ async function confirmInvoiceInner(payload: ConfirmInvoicePayload): Promise<Conf
       const { error: notifyError } = await supabase.from("notifications").insert(notifications);
       if (notifyError) console.error("[invoice-confirm] 알림 저장 실패:", notifyError.message);
     }
+    describeNewProducts(payload);
     return { ok: true };
   }
   if (/DUPLICATE_INVOICE/.test(rpc.error.message)) {

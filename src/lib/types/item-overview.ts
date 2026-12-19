@@ -1,5 +1,7 @@
 /** 약품 한눈에 보기 화면용 타입 */
 
+import type { ProductInfo } from "@/lib/products/info";
+
 export interface ItemPricePoint {
   /** 명세서 거래일 (YYYY-MM-DD) */
   date: string | null;
@@ -32,6 +34,8 @@ export interface ItemOverview {
   ready: boolean;
   title: string;
   product: { id: string; name: string; notes: string } | null;
+  /** 성분·분류·제형·한 줄 설명 (표준 품목에 설명이 있을 때만) */
+  info: ProductInfo | null;
   /** 지금 가격 비교표의 업체별 단가 (싼 순) */
   currentPrices: { vendor: string; price: number; main: boolean }[];
   trend: ItemPricePoint[];

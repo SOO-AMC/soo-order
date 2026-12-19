@@ -25,6 +25,9 @@ id, vendor_id(FK→vendors), product_name, manufacturer, spec, unit_price, ingre
 ## unified_products
 id, name, mg, tab, quantity, notes, remarks, sort_order, created_at, updated_at
 
+## product_info (`supabase/migrate-product-info.sql`)
+약품 설명 — 품목 한 개에 한 줄. `unified_product_id`(표준 품목) 또는 `vendor_product_id`(표준 품목에 연결 안 된 업체 가격표 품목) 중 하나(둘 다 UNIQUE, 품목이 지워지면 함께 지워짐), name(채울 때의 이름), ingredient, category, form, summary, confidence(high/low), source(ai/web/manual), source_urls(jsonb), search_state(none/needed/done/failed), status(draft/confirmed), confirmed_by, confirmed_at, updated_at. 관리자만 읽고 쓴다(`is_admin()`).
+
 ## blood_records
 id, type(received/sent), record_date, hospital_name(표준 이름), `hospital_id`(→blood_hospitals), `hospital_name_raw`(원래 적힌 이름), animal_type(dog/cat), blood_type, volume_ml, collection_date, receiver, shipper, status(pending/confirmed), settlement_type(invoice/transfer/confirm_only/**hub**=거점·정산 없음), confirmed_by, confirmed_at, created_by, created_at, updated_at, notes
 
