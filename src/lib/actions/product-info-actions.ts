@@ -3,7 +3,7 @@
 import { requireAdmin } from "@/lib/supabase/server";
 import { chunk } from "@/lib/supabase/paginate";
 import { logActivity } from "@/lib/utils/activity-log";
-import { cleanInfoFields, countCatalog, parseTargetKey, type CatalogCounts, type CatalogEntry, type InfoFields } from "@/lib/products/info";
+import { cleanInfoFields, countCatalog, mergeSameName, parseTargetKey, toBrowseItem, type BrowseItem, type CatalogCounts, type CatalogEntry, type InfoFields, type ProductInfo } from "@/lib/products/info";
 import { infoAiReady } from "@/lib/products/info-ai";
 import { fillMissing, loadCatalog, saveManualInfo, searchPending, type FillResult, type SaveResult, type SearchResult } from "@/lib/products/info-store";
 
@@ -26,6 +26,23 @@ export async function fetchProductInfoBoard(): Promise<ProductInfoBoard> {
   const { supabase } = await requireAdmin();
   const catalog = await loadCatalog(supabase);
   return { ready: catalog.ready, aiReady: infoAiReady(), entries: catalog.entries, counts: countCatalog(catalog.entries) };
+}
+
+export interface ProductBrowse {
+  /** false = 약품 설명 표가 아직 없다 */
+  ready: boolean;
+  /** 설명이 있는 품목만 (분류·제형으로 거르려면 설명이 있어야 한다) */
+  items: BrowseItem[];
+  /** 설명이 아직 없는 품목 수 */
+  missing: number;
+}
+
+/** 약품 한눈에 보기의 "분류로 둘러보기" — 설명이 있는 품목 전부와 가장 싼 가격 */
+export async function fetchProductBrowse(): Promise<ProductBrowse> {
+  const { supabase } = await requireAdmin();
+  const catalog = await loadCatalog(supabase);
+  const described = catalog.entries.filter((e): e is CatalogEntry & { info: ProductInfo } => e.info !== null);
+  return { ready: catalog.ready, items: mergeSameName(described.map(toBrowseItem)), missing: catalog.entries.length - described.length };
 }
 
 /** 설명이 없는 품목 한 묶음(20개)을 AI 로 채운다. 화면이 남은 것이 없을 때까지 되풀이해 부른다 */

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { browseFacets, filterBrowse, ingredientKeys, mergeSameName, sameIngredient, type BrowseItem } from "../info";
 import { UNKNOWN, cleanInfoFields, cleanUrls, countCatalog, needsReview, parseAiDrafts, parseTargetKey, searchCatalog, targetKey, type CatalogEntry, type ProductInfo } from "../info";
 import { draftInfos, searchInfo, type InfoMessagesClient } from "../info-ai";
 
@@ -167,5 +168,80 @@ describe("AI 부르기 (가짜 응답)", () => {
     const r = await searchInfo("x", { client: c });
     expect(r?.urls).toHaveLength(1);
     expect(c.calls.length).toBe(2);
+  });
+});
+
+describe("같은 성분", () => {
+  const same = (a: string, b: string) => sameIngredient(ingredientKeys(a), ingredientKeys(b));
+  it("염·수화물 표시와 띄어쓰기가 달라도 같은 성분이다", () => {
+    expect(ingredientKeys("세포베신 나트륨(cefovecin sodium)")).toEqual({ en: "cefovecin", ko: "세포베신" });
+    expect(same("세포베신 나트륨(cefovecin sodium)", "세포베신나트륨(cefovecin)")).toBe(true);
+    expect(same("디클로페낙나트륨(diclofenac sodium)", "디클로페낙(diclofenac)")).toBe(true);
+    expect(same("부토르파놀 타르타르산염(butorphanol tartrate)", "부토르파놀(Butorphanol)")).toBe(true);
+  });
+  it("영문이 없는 쪽이 있어도 한글 이름이 같으면 같다", () => {
+    expect(same("괭생이모자반 추출물", "괭생이모자반 추출물(Sargassum horneri extract)")).toBe(true);
+    expect(same("오플록사신", "오플록사신(ofloxacin)")).toBe(true);
+  });
+  it("다른 성분은 다르다 — 앞 글자가 비슷해도", () => {
+    expect(same("오플록사신(ofloxacin)", "레보플록사신(levofloxacin)")).toBe(false);
+    expect(same("프레드니솔론(prednisolone)", "메틸프레드니솔론(methylprednisolone)")).toBe(false);
+    expect(same("세파졸린(cefazolin)", "세포베신(cefovecin)")).toBe(false);
+  });
+  it("염화나트륨·염화칼륨처럼 금속 이름으로 시작하는 성분은 줄이지 않는다", () => {
+    expect(ingredientKeys("염화나트륨(sodium chloride)").en).toBe("sodium chloride");
+    expect(same("염화나트륨(sodium chloride)", "염화칼륨(potassium chloride)")).toBe(false);
+    expect(same("염화나트륨(sodium chloride)", "탄산수소나트륨(sodium bicarbonate)")).toBe(false);
+    expect(same("탄산수소나트륨", "탄산수소칼륨")).toBe(false);
+    expect(same("글루콘산칼슘(calcium gluconate)", "글루콘산나트륨(sodium gluconate)")).toBe(false);
+  });
+  it("복합제는 성분 구성이 모두 같아야 한다 (순서는 상관없다)", () => {
+    const a = "덱사메타손(dexamethasone) + 네오마이신(neomycin) + 폴리믹신B(polymyxin B)";
+    expect(same(a, "네오마이신(neomycin sulfate) + 폴리믹신B(polymyxin B sulfate) + 덱사메타손(dexamethasone)")).toBe(true);
+    expect(same(a, "덱사메타손(dexamethasone)")).toBe(false);
+    expect(same("아목시실린(amoxicillin) + 클라불란산(clavulanic acid)", "아목시실린(amoxicillin)")).toBe(false);
+  });
+  it("성분이 없거나 짧은 약어뿐이면 아무것과도 같지 않다", () => {
+    expect(ingredientKeys("")).toEqual({ en: "", ko: "" });
+    expect(same("", "")).toBe(false);
+    expect(ingredientKeys("개 인플루엔자 바이러스 유사입자(VLP) 항원").en).toBe("");
+  });
+});
+
+describe("분류로 둘러보기", () => {
+  const item = (name: string, category: string, form: string, ingredient = ""): BrowseItem => ({ key: name, kind: "standard", id: name, name, category, form, ingredient, summary: "", verified: false, review: false, low: null, vendorCount: 0 });
+  const items = [
+    item("세파졸린주", "항생제", "주사제", "세파졸린(cefazolin)"),
+    item("컨베니아", "항생제", "주사제", "세포베신 나트륨(cefovecin sodium)"),
+    item("셀리녹스", "항생제", "주사제", "세포베신나트륨(cefovecin)"),
+    item("오큐프록스안연고", "항생제", "안연고", "오플록사신(ofloxacin)"),
+    item("가", "항생제", "주사제"),
+    item("알카인점안액", "안과", "점안액", "프로파라카인(proparacaine)"),
+  ];
+  it("고른 분류·제형으로 거르고, 같은 성분끼리 붙여 놓는다 (성분 없는 것은 뒤)", () => {
+    expect(filterBrowse(items, { category: "항생제", form: "주사제" }).map((i) => i.name)).toEqual(["세파졸린주", "셀리녹스", "컨베니아", "가"]);
+    expect(filterBrowse(items, { category: null, form: "안연고" }).map((i) => i.name)).toEqual(["오큐프록스안연고"]);
+  });
+  it("단추의 수는 다른 쪽에서 고른 것 안에서 센다", () => {
+    const f = browseFacets(items, { category: "항생제", form: null });
+    expect(f.categories).toEqual([{ value: "항생제", count: 5 }, { value: "안과", count: 1 }]);
+    expect(f.forms).toEqual([{ value: "주사제", count: 4 }, { value: "안연고", count: 1 }]);
+  });
+  it("이름이 같은 줄은 하나로 합친다 — 표준 품목 줄을 남기고 가장 싼 값, 업체 수는 더한다", () => {
+    const v = (name: string, vendor: string, won: number): BrowseItem => ({ ...item(name, "신경·항경련", "정제"), key: `v:${vendor}`, kind: "vendor", low: { vendor, won }, vendorCount: 1 });
+    const merged = mergeSameName([v("제다큐어 M 40mg", "가", 30000), v("제다큐어  m 40mg", "나", 28000), v("제다큐어 M 40mg", "가", 30000), v("제다큐어 S 10mg", "가", 15000)]);
+    expect(merged.map((m) => [m.name, m.low?.won, m.low?.vendor, m.vendorCount])).toEqual([["제다큐어 M 40mg", 28000, "나", 2], ["제다큐어 S 10mg", 15000, "가", 1]]);
+    const std: BrowseItem = { ...item("가바펜틴", "신경·항경련", "캡슐"), kind: "standard", low: { vendor: "다", won: 500 }, vendorCount: 3 };
+    const both = mergeSameName([v("가바펜틴", "가", 400), std]);
+    expect(both).toHaveLength(1);
+    expect([both[0].kind, both[0].low?.won, both[0].vendorCount]).toEqual(["standard", 400, 3]);
+  });
+  it("지금 보는 품목과 이름이 같은 줄은 뺀다", () => {
+    expect(mergeSameName(items, "컨 베니아").map((i) => i.name)).not.toContain("컨베니아");
+  });
+  it("고른 단추는 0개가 돼도 남긴다 (다시 눌러 풀 수 있게)", () => {
+    const f = browseFacets(items, { category: "안과", form: "주사제" });
+    expect(f.categories.find((c) => c.value === "안과")).toEqual({ value: "안과", count: 0 });
+    expect(f.forms.find((c) => c.value === "주사제")).toEqual({ value: "주사제", count: 0 });
   });
 });

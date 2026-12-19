@@ -194,6 +194,14 @@ export async function runAssistantTool(name: string, input: unknown, supabase: S
         description: o.info
           ? { ingredient: o.info.ingredient, category: o.info.category, form: o.info.form, summary: o.info.summary, verified_by_staff: o.info.status === "confirmed" }
           : null,
+        same_ingredient_products: o.sameIngredient.slice(0, 15).map((x) => ({
+          name: x.name,
+          form: x.form,
+          lowest_price_won: x.low?.won ?? null,
+          lowest_price_vendor: x.low?.vendor ?? "",
+          description_verified_by_staff: x.verified,
+        })),
+        same_ingredient_note: o.sameIngredient.length > 0 ? "성분이 같은 다른 품목이다. 용량·포장이 다를 수 있어 가격만으로 어느 쪽이 싸다고 말하지 않는다." : undefined,
       },
       source: { label: `약품 한눈에 보기 · ${o.title}`, href: o.product ? `/items?product=${o.product.id}` : `/items?name=${encodeURIComponent(q)}` },
     };

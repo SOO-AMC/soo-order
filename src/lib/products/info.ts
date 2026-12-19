@@ -288,3 +288,163 @@ export function countCatalog(entries: CatalogEntry[]): CatalogCounts {
   }
   return c;
 }
+
+// ── 같은 성분 찾기 ─────────────────────────────────────
+
+/** 성분 이름 끝에 붙는 염·수화물 표시 (같은 성분으로 본다: cefovecin sodium = cefovecin) */
+const SALT_WORDS = new Set([
+  "sodium", "disodium", "potassium", "calcium", "hydrochloride", "dihydrochloride", "hcl", "sulfate", "sulphate", "phosphate", "acetate", "maleate",
+  "tartrate", "citrate", "besylate", "besilate", "mesylate", "succinate", "fumarate", "bromide", "hydrobromide", "chloride", "nitrate",
+  "hydrate", "monohydrate", "dihydrate", "trihydrate", "hemihydrate", "anhydrous",
+]);
+/** 이 낱말로 시작하는 두 낱말 성분은 뒤를 떼지 않는다 (sodium chloride 를 sodium 으로 줄이면 다른 약과 섞인다) */
+const CATION_WORDS = new Set(["sodium", "potassium", "calcium", "magnesium", "zinc", "ammonium", "aluminum", "aluminium", "ferrous", "ferric", "silver", "lithium"]);
+const KO_SALTS = /(나트륨|칼륨|칼슘|염산염|황산염|인산염|수화물|일수화물|이수화물|말레산염|타르타르산염|아세트산염|시트르산염|숙신산염|푸마르산염|메실산염|베실산염|브롬화물)+$/;
+/** 떼고 남은 글이 이렇게 끝나면 떼지 않는다 — "염화나트륨"·"탄산수소나트륨"·"글루콘산칼슘"은 금속 이름까지가 성분이다 */
+const KO_ANION_END = /(화|산|수소|산염)$/;
+
+export interface IngredientKeys {
+  /** 영문 성분 열쇠 (성분이 여럿이면 가나다순으로 + 로 이음). 없으면 빈 문자열 */
+  en: string;
+  /** 한글 성분 열쇠 */
+  ko: string;
+}
+
+function latinKey(part: string): string {
+  // 괄호 안의 영문 이름을 쓴다. 없으면 한글이 없는 글 전체
+  const inParens = [...part.matchAll(/\(([^()]*[A-Za-z][^()]*)\)/g)].map((m) => m[1]);
+  const raw = inParens.length > 0 ? inParens[inParens.length - 1] : /[가-힣]/.test(part) ? "" : part;
+  const words = raw
+    .toLowerCase()
+    .replace(/[^a-z0-9\s-]/g, " ")
+    .split(/[\s-]+/)
+    .filter(Boolean);
+  while (words.length > 1 && SALT_WORDS.has(words[words.length - 1]) && !(words.length === 2 && CATION_WORDS.has(words[0]))) words.pop();
+  const key = words.join(" ");
+  // "VLP" 같은 짧은 약어는 열쇠로 쓰지 않는다 (엉뚱한 품목과 같아진다)
+  return key.replace(/\s/g, "").length >= 4 ? key : "";
+}
+
+function koreanKey(part: string): string {
+  const text = part.replace(/\([^()]*\)/g, "").replace(/[^가-힣0-9A-Za-z]/g, "");
+  if (!/[가-힣]/.test(text)) return "";
+  const stripped = text.replace(KO_SALTS, "");
+  return (stripped.length >= 3 && !KO_ANION_END.test(stripped) ? stripped : text).toLowerCase();
+}
+
+/** 성분 글자 → 비교용 열쇠. "세포베신 나트륨(cefovecin sodium)" → en "cefovecin", ko "세포베신" */
+export function ingredientKeys(ingredient: string): IngredientKeys {
+  const parts = (ingredient ?? "")
+    .split(/\s*\+\s*/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const en = parts.map(latinKey);
+  const ko = parts.map(koreanKey);
+  return {
+    en: en.length > 0 && en.every(Boolean) ? [...new Set(en)].sort().join("+") : "",
+    ko: ko.length > 0 && ko.every(Boolean) ? [...new Set(ko)].sort().join("+") : "",
+  };
+}
+
+/** 두 품목의 성분이 같은가 — 영문 열쇠가 같거나 한글 열쇠가 같으면 같다. 복합제는 성분 구성이 모두 같아야 한다 */
+export function sameIngredient(a: IngredientKeys, b: IngredientKeys): boolean {
+  return (!!a.en && a.en === b.en) || (!!a.ko && a.ko === b.ko);
+}
+
+// ── 분류로 둘러보기 ────────────────────────────────────
+
+/** 목록 한 줄 (약품 한눈에 보기의 분류 둘러보기 · 같은 성분 다른 제품) */
+export interface BrowseItem {
+  key: string;
+  kind: "standard" | "vendor";
+  id: string;
+  name: string;
+  category: string;
+  form: string;
+  ingredient: string;
+  summary: string;
+  /** 관리자가 확인한 설명인가 */
+  verified: boolean;
+  /** 확인 전인데 AI 가 확신하지 못한 설명 */
+  review: boolean;
+  /** 가장 싼 값 (가격표 기준, 할인후) */
+  low: CatalogPrice | null;
+  /** 가격이 있는 업체 수 */
+  vendorCount: number;
+}
+
+export function toBrowseItem(e: CatalogEntry & { info: ProductInfo }): BrowseItem {
+  return {
+    key: e.key,
+    kind: e.kind,
+    id: e.id,
+    name: e.name,
+    category: e.info.category || UNKNOWN,
+    form: e.info.form || UNKNOWN,
+    ingredient: e.info.ingredient,
+    summary: e.info.summary,
+    verified: e.info.status === "confirmed",
+    review: needsReview(e.info),
+    low: e.prices[0] ?? null,
+    vendorCount: new Set(e.prices.map((p) => p.vendor)).size,
+  };
+}
+
+/** 이름 비교용 (띄어쓰기·대소문자 무시) */
+const nameKey = (name: string) => name.toLowerCase().replace(/\s+/g, "");
+
+/**
+ * 이름이 같은 줄을 하나로 합친다. 가격 비교표 밖 품목은 업체마다 한 줄씩이라 같은 이름이 여러 번 나온다
+ * (이름으로 여는 화면은 어차피 하나다). 표준 품목이 있으면 그 줄을 남기고, 가격은 가장 싼 것, 업체 수는 더한다.
+ * skipName 과 이름이 같은 줄은 뺀다 (지금 보고 있는 품목 자신).
+ */
+export function mergeSameName(items: BrowseItem[], skipName?: string): BrowseItem[] {
+  const skip = skipName ? nameKey(skipName) : null;
+  const byName = new Map<string, { item: BrowseItem; vendors: Set<string>; most: number }>();
+  for (const item of items) {
+    const key = nameKey(item.name);
+    if (key === skip) continue;
+    const hit = byName.get(key);
+    if (!hit) {
+      byName.set(key, { item, vendors: new Set(item.low ? [item.low.vendor] : []), most: item.vendorCount });
+      continue;
+    }
+    // 표준 품목 줄을 남긴다 (둘 다 같은 종류면 먼저 나온 줄)
+    const keep = hit.item.kind !== "standard" && item.kind === "standard" ? item : hit.item;
+    const lows = [hit.item.low, item.low].filter((x): x is CatalogPrice => x !== null).sort((a, b) => a.won - b.won);
+    if (item.low) hit.vendors.add(item.low.vendor);
+    hit.most = Math.max(hit.most, item.vendorCount);
+    hit.item = { ...keep, low: lows[0] ?? null };
+  }
+  return [...byName.values()].map(({ item, vendors, most }) => ({ ...item, vendorCount: Math.max(most, vendors.size) }));
+}
+
+export interface BrowsePick {
+  category: string | null;
+  form: string | null;
+}
+
+/** 고른 분류·제형에 맞는 품목. 같은 성분끼리 붙어 나오게 성분 → 이름 순 (성분이 없는 것은 뒤) */
+export function filterBrowse(items: BrowseItem[], pick: BrowsePick): BrowseItem[] {
+  const sortKey = (i: BrowseItem) => {
+    const k = ingredientKeys(i.ingredient);
+    return k.en || k.ko;
+  };
+  return items
+    .filter((i) => (!pick.category || i.category === pick.category) && (!pick.form || i.form === pick.form))
+    .map((i) => ({ i, k: sortKey(i) }))
+    .sort((a, b) => (a.k ? 0 : 1) - (b.k ? 0 : 1) || a.k.localeCompare(b.k) || a.i.name.localeCompare(b.i.name, "ko"))
+    .map((x) => x.i);
+}
+
+/**
+ * 단추에 적을 수. 분류 단추의 수는 고른 제형 안에서, 제형 단추의 수는 고른 분류 안에서 센다
+ * (누르면 몇 개가 나올지 그대로 보이게). 목록 순서는 CATEGORIES·FORMS 순서.
+ */
+export function browseFacets(items: BrowseItem[], pick: BrowsePick): { categories: { value: string; count: number }[]; forms: { value: string; count: number }[] } {
+  const count = (list: readonly string[], field: "category" | "form", other: "category" | "form", otherPick: string | null) =>
+    list
+      .map((value) => ({ value, count: items.filter((i) => i[field] === value && (!otherPick || i[other] === otherPick)).length }))
+      .filter((x) => x.count > 0 || pick[field] === x.value);
+  return { categories: count(CATEGORIES, "category", "form", pick.form), forms: count(FORMS, "form", "category", pick.category) };
+}
