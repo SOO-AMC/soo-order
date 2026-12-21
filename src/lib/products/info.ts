@@ -65,6 +65,21 @@ export const CATEGORIES = [
 ] as const;
 export type ProductCategory = (typeof CATEGORIES)[number];
 
+/**
+ * 둘러보기 화면에서 분류를 묶어 보여 주는 무리 (화면용 — 저장하는 값이 아니다).
+ * "품목 아님"을 뺀 모든 분류가 꼭 한 무리에 든다 (테스트가 확인한다 — 분류를 더하면 여기에도 넣을 것).
+ * 순서는 화면이 세로 단(2~4단)으로 흘릴 때 단 높이가 고르게 나오도록 잡았다.
+ */
+export const CATEGORY_GROUPS: readonly { title: string; categories: readonly ProductCategory[] }[] = [
+  { title: "감염·예방", categories: ["항생제", "항진균제", "항바이러스제", "구충·기생충", "백신"] },
+  { title: "마취·응급", categories: ["마취·진정", "응급·해독"] },
+  { title: "염증·통증·면역", categories: ["소염·진통제", "스테로이드", "면역·알레르기", "항암제"] },
+  { title: "수액·영양", categories: ["수액·전해질", "영양·비타민", "혈액·응고", "사료·보조제"] },
+  { title: "장기별", categories: ["심혈관", "이뇨제", "호흡기", "소화기", "간·담도", "신장·비뇨기", "내분비·호르몬", "신경·항경련", "안과", "귀·피부"] },
+  { title: "소모품·기구", categories: ["소모품", "수술 기구·임플란트", "진단·검사", "소독·세정"] },
+  { title: "그 밖", categories: ["기타", "알 수 없음"] },
+];
+
 export const UNKNOWN = "알 수 없음";
 /** 물건이 아닌 줄 (마일리지·할인·배송비·적립금). 명세서에서 품목처럼 들어온 것 — 목록·둘러보기·물어보기에서 뺀다 */
 export const NOT_PRODUCT = "품목 아님";
@@ -167,12 +182,37 @@ export const isForm = (v: unknown): v is ProductForm => pick(FORMS, v) !== null;
 export const isCategory = (v: unknown): v is ProductCategory => pick(CATEGORIES, v) !== null;
 
 /**
+ * 성분 글자를 저장 길이 안에 맞춘다. 성분이 많은 복합제는 "한글(영문)"을 다 적으면 길이를 넘는다 —
+ * 그대로 자르면 뒤쪽 성분이 끊기므로, 넘칠 때는 괄호 속 영문 이름을 빼고 한글 이름만 남긴다.
+ * 그래도 넘치면(드물다) 길이에서 자른다 — 잘린 줄은 ingredientKeys 가 알아본다.
+ */
+export function fitIngredient(text: string, limit: number = INFO_LIMITS.ingredient): string {
+  if (text.length <= limit) return text;
+  const parts = text
+    .split(/\s*\+\s*/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (parts.length >= 2) {
+    // 한글 이름이 있는 성분만 괄호 속 영문을 뺀다 (영문만 적힌 성분은 그대로 둔다)
+    const short = parts
+      .map((p) => {
+        const bare = p.replace(/\s*\([^()]*[A-Za-z][^()]*\)/g, "").trim();
+        return /[가-힣]/.test(bare) ? bare : p;
+      })
+      .join(" + ");
+    if (short.length <= limit) return short;
+    return short.slice(0, limit);
+  }
+  return text.slice(0, limit);
+}
+
+/**
  * 설명 네 칸을 저장할 수 있는 모양으로 다듬는다.
  * 분류·제형이 목록에 없는 값이면 "알 수 없음"으로 둔다(AI 가 지어낸 분류가 그대로 저장되지 않게).
  */
 export function cleanInfoFields(raw: Partial<Record<keyof InfoFields, unknown>>): InfoFields {
   return {
-    ingredient: oneLine(raw.ingredient, INFO_LIMITS.ingredient),
+    ingredient: fitIngredient(oneLine(raw.ingredient, 2000)),
     category: pick(CATEGORIES, raw.category) ?? UNKNOWN,
     form: pick(FORMS, raw.form) ?? UNKNOWN,
     summary: oneLine(raw.summary, INFO_LIMITS.summary),
@@ -327,12 +367,13 @@ export function countCatalog(entries: CatalogEntry[]): CatalogCounts {
 /** 성분 이름 끝에 붙는 염·수화물 표시 (같은 성분으로 본다: cefovecin sodium = cefovecin) */
 const SALT_WORDS = new Set([
   "sodium", "disodium", "potassium", "calcium", "hydrochloride", "dihydrochloride", "hcl", "sulfate", "sulphate", "phosphate", "acetate", "maleate",
-  "tartrate", "citrate", "besylate", "besilate", "mesylate", "succinate", "fumarate", "bromide", "hydrobromide", "chloride", "nitrate",
-  "hydrate", "monohydrate", "dihydrate", "trihydrate", "hemihydrate", "anhydrous",
+  "tartrate", "bitartrate", "citrate", "besylate", "besilate", "mesylate", "succinate", "fumarate", "bromide", "hydrobromide", "chloride", "nitrate",
+  "hydrate", "monohydrate", "dihydrate", "trihydrate", "tetrahydrate", "pentahydrate", "hexahydrate", "heptahydrate", "hemihydrate", "anhydrous",
 ]);
 /** 이 낱말로 시작하는 두 낱말 성분은 뒤를 떼지 않는다 (sodium chloride 를 sodium 으로 줄이면 다른 약과 섞인다) */
 const CATION_WORDS = new Set(["sodium", "potassium", "calcium", "magnesium", "zinc", "ammonium", "aluminum", "aluminium", "ferrous", "ferric", "silver", "lithium"]);
 const KO_SALTS = /(나트륨|칼륨|칼슘|염산염|황산염|인산염|수화물|일수화물|이수화물|말레산염|타르타르산염|아세트산염|시트르산염|숙신산염|푸마르산염|메실산염|베실산염|브롬화물)+$/;
+const KO_HYDRATE = /[일이삼사오육칠반]?수화물$/;
 /** 떼고 남은 글이 이렇게 끝나면 떼지 않는다 — "염화나트륨"·"탄산수소나트륨"·"글루콘산칼슘"은 금속 이름까지가 성분이다 */
 const KO_ANION_END = /(화|산|수소|산염)$/;
 
@@ -370,8 +411,11 @@ function latinKey(part: string): string {
 function koreanKey(part: string): string {
   const text = part.replace(/\([^()]*\)/g, "").replace(/[^가-힣0-9A-Za-z]/g, "");
   if (!/[가-힣]/.test(text)) return "";
-  const stripped = text.replace(KO_SALTS, "");
-  return (stripped.length >= 3 && !KO_ANION_END.test(stripped) ? stripped : text).toLowerCase();
+  // 수화물 표시는 언제나 뗀다 ("염화칼슘수화물" = "염화칼슘"). 염 이름은 떼고 남는 글이 성분일 때만 뗀다
+  const hydrateless = text.replace(KO_HYDRATE, "");
+  const base = hydrateless.length >= 3 ? hydrateless : text;
+  const stripped = base.replace(KO_SALTS, "");
+  return (stripped.length >= 3 && !KO_ANION_END.test(stripped) ? stripped : base).toLowerCase();
 }
 
 /** 성분 글자 → 비교용 열쇠. "세포베신 나트륨(cefovecin sodium)" → en "cefovecin", ko "세포베신" */
@@ -512,6 +556,42 @@ export function filterBrowse(items: BrowseItem[], pick: BrowsePick): BrowseItem[
     .map((i) => ({ i, k: sortKey(i) }))
     .sort((a, b) => (a.k ? 0 : 1) - (b.k ? 0 : 1) || a.k.localeCompare(b.k) || a.i.name.localeCompare(b.i.name, "ko"))
     .map((x) => x.i);
+}
+
+export interface IngredientGroup {
+  key: string;
+  /** 무리의 성분 글자 (첫 품목 것). 성분을 모르는 품목은 빈 문자열이고 하나씩 따로 묶인다 */
+  ingredient: string;
+  items: BrowseItem[];
+}
+
+/** 목록(filterBrowse 순서)에서 붙어 있는 같은 성분 품목을 한 무리로 묶는다 — 화면이 성분을 줄마다 되풀이해 적지 않게 */
+export function groupByIngredient(items: BrowseItem[]): IngredientGroup[] {
+  const groups: IngredientGroup[] = [];
+  let lastKeys: IngredientKeys | null = null;
+  for (const item of items) {
+    const k = item.ingredient ? ingredientKeys(item.ingredient) : null;
+    const keys = k && (k.en || k.ko) ? k : null;
+    const last = groups[groups.length - 1];
+    if (keys && last && lastKeys && sameIngredient(lastKeys, keys)) last.items.push(item);
+    else {
+      groups.push({ key: item.key, ingredient: item.ingredient, items: [item] });
+      lastKeys = keys;
+    }
+  }
+  return groups;
+}
+
+/** 성분 글자를 화면에 적기 좋게 나눈다: "아목시실린(amoxicillin) + 클라불란산(clavulanic acid)" → [{ko, en}, …] */
+export function ingredientParts(ingredient: string): { name: string; latin: string }[] {
+  return (ingredient ?? "")
+    .split(/\s*\+\s*/)
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .map((p) => {
+      const m = p.match(/^(.*?)\s*\(([^()]*[A-Za-z][^()]*)\)\s*$/);
+      return m && m[1] ? { name: m[1], latin: m[2] } : { name: p, latin: "" };
+    });
 }
 
 /**

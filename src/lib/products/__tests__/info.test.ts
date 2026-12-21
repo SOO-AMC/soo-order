@@ -370,3 +370,66 @@ describe("분류별 지출", () => {
     expect(buildCategorySpend([line("x", 100, "b", "u1")], infos).hasUnverified).toBe(false);
   });
 });
+
+describe("성분 글자를 저장 길이에 맞추기", () => {
+  it("길이 안이면 그대로 둔다", async () => {
+    const { fitIngredient } = await import("../info");
+    expect(fitIngredient("아목시실린(amoxicillin) + 클라불란산(clavulanic acid)")).toBe("아목시실린(amoxicillin) + 클라불란산(clavulanic acid)");
+  });
+  it("넘치는 복합제는 자르지 않고 괄호 속 영문을 뺀다 (성분이 끊기지 않는다)", async () => {
+    const { fitIngredient } = await import("../info");
+    const long = ["티아민염산염(thiamine hydrochloride)", "리보플라빈포스페이트나트륨(riboflavin sodium phosphate)", "피리독신염산염(pyridoxine hydrochloride)", "시아노코발라민(cyanocobalamin)", "덱스판테놀(dexpanthenol)", "니코틴산아미드(nicotinamide)", "비오틴(biotin)", "아스코르브산(ascorbic acid)"].join(" + ");
+    expect(long.length).toBeGreaterThan(200);
+    const fit = fitIngredient(long);
+    expect(fit).toBe("티아민염산염 + 리보플라빈포스페이트나트륨 + 피리독신염산염 + 시아노코발라민 + 덱스판테놀 + 니코틴산아미드 + 비오틴 + 아스코르브산");
+    expect(ingredientKeys(fit).cut).toBeUndefined();
+    // 줄인 글과 영문이 적힌 온전한 글은 같은 성분이다
+    expect(sameIngredient(ingredientKeys(fit), ingredientKeys(long.slice(0, 2000)))).toBe(true);
+    // cleanInfoFields 도 같은 규칙으로 저장한다
+    expect(cleanInfoFields({ ingredient: long }).ingredient).toBe(fit);
+  });
+  it("영문만 적힌 성분은 지우지 않는다", async () => {
+    const { fitIngredient } = await import("../info");
+    const parts = Array.from({ length: 12 }, (_, i) => `성분이름${i}(component name number ${i})`);
+    const fit = fitIngredient([...parts, "vitamin K3 (menadione)"].join(" + "));
+    expect(fit.endsWith("vitamin K3 (menadione)")).toBe(true);
+  });
+});
+
+describe("수화물 표시는 같은 성분으로 본다", () => {
+  it("염화칼슘수화물 = 염화칼슘, hexahydrate 도 뗀다", () => {
+    const a = ingredientKeys("염화나트륨(sodium chloride) + 염화칼슘수화물(calcium chloride dihydrate) + 염화마그네슘수화물(magnesium chloride hexahydrate)");
+    const b = ingredientKeys("염화나트륨(sodium chloride) + 염화칼슘(calcium chloride) + 염화마그네슘(magnesium chloride)");
+    expect(sameIngredient(a, b)).toBe(true);
+    expect(ingredientKeys("염화칼슘수화물").ko).toBe("염화칼슘");
+    // 금속 이름까지가 성분인 것은 여전히 줄이지 않는다
+    expect(ingredientKeys("염화칼슘").ko).not.toBe(ingredientKeys("염화나트륨").ko);
+    expect(sameIngredient(ingredientKeys("디히드로코데인타르타르산염(dihydrocodeine bitartrate)"), ingredientKeys("디히드로코데인(dihydrocodeine tartrate)"))).toBe(true);
+  });
+});
+
+describe("둘러보기 화면: 분류 무리 · 성분 묶음", () => {
+  it("품목 아님을 뺀 모든 분류가 꼭 한 무리에 든다", async () => {
+    const { CATEGORIES, CATEGORY_GROUPS } = await import("../info");
+    const grouped = CATEGORY_GROUPS.flatMap((g) => g.categories);
+    expect([...grouped].sort()).toEqual(CATEGORIES.filter((c) => c !== NOT_PRODUCT).sort());
+    expect(new Set(grouped).size).toBe(grouped.length);
+  });
+  it("붙어 있는 같은 성분 품목을 한 무리로, 성분을 모르는 품목은 하나씩", async () => {
+    const { groupByIngredient } = await import("../info");
+    const item = (name: string, ingredient: string): BrowseItem => ({ key: name, kind: "standard", id: name, name, category: "항생제", form: "정제", ingredient, summary: "", verified: false, review: false, low: null, vendorCount: 0 });
+    const list = filterBrowse([item("나", "아목시실린(amoxicillin) + 클라불란산(clavulanic acid)"), item("가", "클라불란산(clavulanic acid) + 아목시실린 수화물(amoxicillin hydrate)"), item("다", "세팔렉신(cefalexin)"), item("라", ""), item("마", "")], { category: "항생제", form: null });
+    const groups = groupByIngredient(list);
+    expect(groups.map((g) => g.items.map((i) => i.name))).toEqual([["가", "나"], ["다"], ["라"], ["마"]]);
+    expect(groups[3].ingredient).toBe("");
+  });
+  it("성분 글자를 한글 이름과 영문 이름으로 나눈다", async () => {
+    const { ingredientParts } = await import("../info");
+    expect(ingredientParts("아목시실린(amoxicillin) + 클라불란산(clavulanic acid) + 비타민 B2")).toEqual([
+      { name: "아목시실린", latin: "amoxicillin" },
+      { name: "클라불란산", latin: "clavulanic acid" },
+      { name: "비타민 B2", latin: "" },
+    ]);
+    expect(ingredientParts("")).toEqual([]);
+  });
+});
