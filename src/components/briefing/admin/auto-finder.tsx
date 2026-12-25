@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { findBriefingPaper, prefindCategories } from "@/lib/actions/briefing-finder-actions";
 import { fillOrder } from "@/lib/briefing/auto-stock";
-import { FIND_CATEGORIES, RECENT_DAYS, type FindCategory } from "@/lib/briefing/finder/sources";
+import { EMERGENCY_RECENT_DAYS, FIND_CATEGORIES, RECENT_DAYS, type FindCategory } from "@/lib/briefing/finder/sources";
 import { CATEGORY_LABEL } from "@/lib/briefing/schema";
 
 type Found = { paperId: string; headline: string | null; ai: boolean; detail: string; reason: string | null; url: string | null };
@@ -169,7 +169,7 @@ export function AutoFinder({
         <Search className="size-[18px] text-subtle-foreground" /> 검수할 논문 찾기
       </h2>
       <p className="mt-1 text-[13px] text-muted-foreground">
-        분야마다 최근 {RECENT_DAYS}일 안에 나온 논문을 1건씩 찾아 한국어 카드로 요약해 <b className="text-foreground">검수 대기</b>에 넣어요. 수의학 논문을 먼저 찾고, 맞는 게 없을 때만 사람 의학 논문을 써요.
+        분야마다 최근 {RECENT_DAYS}일(응급은 {EMERGENCY_RECENT_DAYS}일) 안에 나온 논문을 1건씩 찾아 한국어 카드로 요약해 <b className="text-foreground">검수 대기</b>에 넣어요. 수의학 논문을 먼저 찾고, 맞는 게 없을 때만 사람 의학 논문을 써요.
         검수에서 승인한 것만 직원에게 나가요. 지금 검수 대기 <b className="tabular-nums text-foreground">{pendingCount}건</b>.
       </p>
 

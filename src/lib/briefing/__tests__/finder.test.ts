@@ -209,6 +209,19 @@ describe("찾기 전체 (가짜 PubMed, AI 없이)", () => {
       expect(p.get("datetype")).toBe("edat");
     }
   });
+  it("응급만 최근 120일, 나머지는 60일 (2026-12-25)", async () => {
+    const from = async (category: "emergency" | "internal") => {
+      const urls: string[] = [];
+      const spy: FetchLike = async (url) => {
+        urls.push(url);
+        return { ok: true, status: 200, text: async () => '{"esearchresult":{"idlist":[]}}' };
+      };
+      await findPaper(category, { today: "2026-12-25", used: { dois: [], titles: [] } }, { provider: "rule", fetchImpl: spy });
+      return urls.filter((u) => u.includes("esearch")).map((u) => new URL(u).searchParams.get("mindate"));
+    };
+    expect(await from("internal")).toEqual(["2026/10/26", "2026/10/26"]);
+    expect(await from("emergency")).toEqual(["2026/08/27", "2026/08/27"]);
+  });
   it("수의학 논문으로 카드를 만들고 출처·분야를 고정한다", async () => {
     const r = await findPaper(
       "emergency",
@@ -234,6 +247,25 @@ describe("찾기 전체 (가짜 PubMed, AI 없이)", () => {
     expect(empty).toEqual({ ok: false, reason: "no-candidates" });
     const down = await findPaper("internal", { today: "2026-11-25", used: { dois: [], titles: [] } }, { provider: "rule", fetchImpl: fakeFetch({}) });
     expect(down).toEqual({ ok: false, reason: "search-failed" });
+  });
+  it("앞쪽 논문을 이미 다 썼어도 뒤쪽에서 찾고, AI 에게는 30건까지만 보여 준다 (2026-12-23: 20건만 받아 응급 후보가 바닥났다)", async () => {
+    const ids = Array.from({ length: 80 }, (_, i) => String(i + 1));
+    const pages = {
+      "vet-search": JSON.stringify({ esearchresult: { idlist: ids } }),
+      "human-search": '{"esearchresult":{"idlist":[]}}',
+      [`fetch:${ids.join(",")}`]: xmlOf(...ids.map((pmid) => article({ pmid, title: `Canine study number ${pmid} of something` }))),
+    };
+    let max: string | null = null;
+    const base = fakeFetch(pages);
+    const fetchImpl: FetchLike = (url, init) => {
+      if (url.includes("esearch") && url.includes("dogs%5Bmh%5D")) max = new URL(url).searchParams.get("retmax");
+      return base(url, init);
+    };
+    const used = { dois: ids.slice(0, 25).map((i) => `10.2460/javma.${i}`), titles: [] };
+    const r = await findPaper("emergency", { today: "2026-11-25", used }, { provider: "rule", fetchImpl });
+    expect(max).toBe("80");
+    expect(r.ok && r.candidate.pmid).toBe("26");
+    expect(r.ok && r.pool.vet).toBe(30);
   });
   it("카드를 못 만들면 그 논문들(DOI)과 이유를 돌려주고, skip 으로 넘기면 그 논문은 다시 보지 않는다", async () => {
     const pages = {

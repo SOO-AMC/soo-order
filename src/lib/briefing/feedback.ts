@@ -8,7 +8,7 @@ import type { FindCategory } from "./finder/sources";
  * 이 기록과 검수자가 논문을 뺄 때 적은 사유를 모아, 다음 논문을 고르는 AI 에게 "지금까지의 반응"으로 건넨다.
  * AI 는 기억이 없으므로 고를 때마다 이 글을 새로 만들어 붙인다(`buildFeedbackNote`).
  *
- * 금지가 아니라 참고다: 분야·증례/실험 논문만 싣는 규칙이 먼저고, 한두 건의 비추천으로 주제 전체를 막지 않는다.
+ * 분야·증례/실험 논문만 싣는 규칙이 먼저다. 추천·비추천은 참고이고, 검수에서 뺀 사유는 지킬 기준이다(2026-12-25, choose.ts 기준 5).
  */
 export type FeedbackVote = "up" | "down";
 export type FeedbackState = { vote: FeedbackVote; reason: string | null };

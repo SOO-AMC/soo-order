@@ -15,6 +15,11 @@ export const isFindCategory = (v: unknown): v is FindCategory => typeof v === "s
 
 /** "최신" = 최근 며칠 안에 처음 나온 논문 */
 export const RECENT_DAYS = 60;
+/**
+ * 응급·중환자만 120일(2026-12-25 사용자 결정): 올라오는 논문이 적어 60일치를 다 받아도 안 쓴 것이 12건뿐이라 금방 바닥난다(120일이면 39건).
+ */
+export const EMERGENCY_RECENT_DAYS = 120;
+export const recentDays = (category: FindCategory): number => (category === "emergency" ? EMERGENCY_RECENT_DAYS : RECENT_DAYS);
 
 /** 개·고양이 논문만 (말·소만 다룬 논문 제외) */
 const SMALL_ANIMAL = "(dogs[mh] OR cats[mh] OR dog[tiab] OR dogs[tiab] OR canine[tiab] OR cat[tiab] OR cats[tiab] OR feline[tiab])";

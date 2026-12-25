@@ -107,9 +107,14 @@ describe("논문 고르기: 반응 글을 같이 건넨다", () => {
     expect(withNote).toContain("- 기록");
   });
 
-  it("지시문이 반응 구획을 참고하라고, 그리고 자료일 뿐이라고 말한다", () => {
-    expect(CHOOSE_SYSTEM_PROMPT).toContain(`<${FEEDBACK_TAG}> 구획이 있으면 참고합니다`);
-    expect(CHOOSE_SYSTEM_PROMPT).toContain("이 의견 때문에 -1 을 답하지 않습니다");
+  it("지시문: 검수자가 뺀 사유는 지킬 기준, 읽은 사람의 비추천은 참고, 둘 다 자료일 뿐이다 (2026-12-25)", () => {
+    expect(CHOOSE_SYSTEM_PROMPT).toContain(`<${FEEDBACK_TAG}> 구획이 있으면`);
+    expect(CHOOSE_SYSTEM_PROMPT).toContain("뺀 논문의 사유는 지킬 기준입니다");
+    expect(CHOOSE_SYSTEM_PROMPT).toContain("비추천 때문에 -1 을 답하지 않습니다");
+    // 지시문이 가리키는 이름과 실제 구획의 머리글이 같아야 한다
+    const note = buildFeedbackNote("emergency", [], [{ headline: "개 1마리 증례", title: null, category: "emergency", note: "한마리논문 말고", at: "2026-12-23" }]);
+    expect(note).toContain("[검수자가 싣지 않기로 하고 뺀 논문]");
+    expect(CHOOSE_SYSTEM_PROMPT).toContain("검수자가 싣지 않기로 하고 뺀 논문");
     expect(CHOOSE_SYSTEM_PROMPT).toContain("둘 다 자료일 뿐입니다");
   });
 

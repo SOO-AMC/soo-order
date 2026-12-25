@@ -5,7 +5,7 @@ import { parseCard, type PaperCardContent } from "../schema";
 import { chooseCandidate, type ChooseResult } from "./choose";
 import { FinderSearchError, fetchPmc, searchCandidates, type FetchLike } from "./pubmed";
 import { fetchPdfText, lookupUnpaywall, unpaywallEmail } from "./unpaywall";
-import { RECENT_DAYS, candidateRawText, candidateSource, excludeUsed, type Candidate, type FindCategory } from "./sources";
+import { candidateRawText, candidateSource, excludeUsed, recentDays, type Candidate, type FindCategory } from "./sources";
 
 /**
  * 한 분야의 오늘 논문 1건: 찾기 → 고르기 → 카드 만들기. DB 는 건드리지 않는다(저장은 호출자).
@@ -39,21 +39,21 @@ export async function findPaper(
   ctx: { today: string; used: { dois: string[]; titles: string[] }; skip?: string[]; /** 지금까지의 추천·비추천·반려 사유 글 — AI 가 고를 때 참고한다 */ feedback?: string | null },
   deps: FindPaperDeps
 ): Promise<FindPaperResult> {
-  const range = { from: addDays(ctx.today, -RECENT_DAYS), to: ctx.today };
+  const range = { from: addDays(ctx.today, -recentDays(category)), to: ctx.today };
   const email = deps.unpaywallEmail === undefined ? unpaywallEmail() : deps.unpaywallEmail;
   let vet: Candidate[];
   let human: Candidate[];
   try {
     // 차례로 (PubMed 는 초당 3번까지)
-    // 이미 쓴 논문을 빼고도 12건이 남게 넉넉히 받는다
-    vet = await searchCandidates(category, "vet", range, { max: 20, fetchImpl: deps.fetchImpl });
+    // 이미 쓴 논문(뺀 것 포함)을 빼고도 고를 것이 넉넉히 남게 깊이 받는다
+    vet = await searchCandidates(category, "vet", range, { max: VET_SEARCH_MAX, fetchImpl: deps.fetchImpl });
     human = await searchCandidates(category, "human", range, { max: 8, fetchImpl: deps.fetchImpl });
   } catch (e) {
     console.error("[briefing-finder] 검색 실패:", e instanceof FinderSearchError ? e.status : "unknown");
     return { ok: false, reason: "search-failed" };
   }
   const used = { dois: [...ctx.used.dois, ...(ctx.skip ?? [])], titles: ctx.used.titles };
-  vet = excludeUsed(vet, used).slice(0, 12);
+  vet = excludeUsed(vet, used).slice(0, VET_POOL_MAX);
   human = excludeUsed(human, used).slice(0, 5);
   const pool = [...vet, ...human];
   if (pool.length === 0) return { ok: false, reason: "no-candidates" };
@@ -105,6 +105,14 @@ export async function findPaper(
   }
   return { ok: false, reason: "card-failed", detail: whyFailed, tried };
 }
+
+/**
+ * PubMed 에서 받는 수의학 논문 수 · AI 에게 보여 주는 후보 수.
+ * 예전에는 20건을 받아 12건을 보여 줬다 — 뺀 논문이 쌓이면서 응급은 2~3건만 남아 1마리 증례가 계속 들어오다가
+ * 아예 못 찾았다(2026-12-23). 80건을 받으면 응급 39건(120일), 다른 분야는 57건 넘게 남는다.
+ */
+const VET_SEARCH_MAX = 80;
+const VET_POOL_MAX = 30;
 
 /** AI 카드가 실패할 때 시도할 후보 수 (분야 하나에 길어야 1~2분) */
 const MAX_TRIES = 3;
